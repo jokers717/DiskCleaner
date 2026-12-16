@@ -1,0 +1,16 @@
+# 构建输出
+**/bin/
+**/obj/
+**/.vs/
+*.pdb
+*.user
+*.suo
+*.userprefs
+
+# 本地日志与临时文件
+*.log
+.tmpdiag/
+dist/
+
+# 版本压缩包通过 GitHub Releases 发布，不提交到源码仓库
+*.zip
