@@ -9,6 +9,7 @@
 - 源码提交到 `main` 分支：`src/`、`docs/`、`README.md`、`.gitignore`。
 - 不提交构建产物和压缩包：`bin/`、`obj/`、`dist/`、`*.zip`、`*.pdb`、`*.log` 已在 `.gitignore` 中忽略。
 - 每个版本的发布包放在 GitHub 的 **Releases** 中，标签统一使用 `v版本号`，例如 `v0.5.2`。
+- GitHub 会移除发布资产文件名中的非 ASCII 字符（中文会被直接删掉），所以 Releases 资产名使用 `DiskCleaner-v0.5.2-win.zip`，显示标签（label）可保留中文名 `磁盘清理器-v0.5.2-win.zip`。本地 `dist\` 里的压缩包仍使用中文文件名。
 - 版本说明的唯一来源是 `src/App/release-notes.json`；`update.json` 用于应用内更新提示。
 
 ## 方式一：在 GitHub 网页发布（最简单）
@@ -18,7 +19,7 @@
 3. **Choose a tag** 填 `v0.5.3`，选择 **Create new tag**，Target 选 `main`。
 4. Release title 填 `磁盘清理器 v0.5.3`。
 5. 说明文字可从 `src/App/release-notes.json` 中对应版本复制，整理成条目即可。
-6. 把 `dist\磁盘清理器-v0.5.3-win.zip` 拖到附件区域上传。
+6. 先把压缩包复制一份改成 ASCII 文件名（例如 `dist\DiskCleaner-v0.5.3-win.zip`），再拖到附件区域上传；直接上传中文文件名会被 GitHub 去掉“磁盘清理器”部分。
 7. 点击 **Publish release**。
 
 以后发版流程：修改代码 → 修改 `AppInfo`/`AssemblyInfo`/`update.json`/`release-notes.json` 的版本号与说明 → 重新构建 → 打包到 `dist\` → 网页创建 Release 并上传 zip。
@@ -50,15 +51,16 @@
    git push origin v0.5.3
    ```
 
-6. 创建 Release 并上传压缩包：
+6. 创建 Release 并上传压缩包（附件名必须为 ASCII）：
 
    ```powershell
-   gh release create v0.5.3 "dist\磁盘清理器-v0.5.3-win.zip" `
+   gh release create v0.5.3 "dist\DiskCleaner-v0.5.3-win.zip" `
      --title "磁盘清理器 v0.5.3" `
      --notes-file "dist\release-notes-v0.5.3.md"
    ```
 
    `--notes-file` 可以先用 `release-notes.json` 中该版本的 `summary` 和 `items` 写成 Markdown。
+   也可以在 `gh release upload` 中用 `文件路径#中文显示名` 给资产设置 label。
 
 ## 方式三：无法打开 github.com 网页时，用 API 发布 Release
 
@@ -69,6 +71,8 @@ $env:GITHUB_TOKEN = '在这里填你的Token'
 $owner = 'jokers717'
 $repo = 'DiskCleaner'
 $tag = 'v0.5.3'
+$assetFile = 'DiskCleaner-v0.5.3-win.zip'
+$assetLabel = '磁盘清理器-v0.5.3-win.zip'
 $zip = 'D:\apps\deepsekk工作区\DiskCleaner\dist\磁盘清理器-v0.5.3-win.zip'
 $notes = @"
 ## 更新内容
@@ -96,13 +100,20 @@ $release = Invoke-RestMethod -Method Post `
     -Headers $headers -ContentType 'application/json; charset=utf-8' `
     -Body ([Text.Encoding]::UTF8.GetBytes($payload))
 
-$assetName = [uri]::EscapeDataString([IO.Path]::GetFileName($zip))
-Invoke-RestMethod -Method Post `
-    -Uri "https://uploads.github.com/repos/$owner/$repo/releases/$($release.id)/assets?name=$assetName" `
+$asset = Invoke-RestMethod -Method Post `
+    -Uri "https://uploads.github.com/repos/$owner/$repo/releases/$($release.id)/assets?name=$assetFile" `
     -Headers $headers -ContentType 'application/zip' -InFile $zip
+
+# 可选：给资产设置中文显示标签（底层文件名仍为 ASCII）
+$labelPayload = @{ name = $assetFile; label = $assetLabel } | ConvertTo-Json
+Invoke-RestMethod -Method Patch `
+    -Uri "https://api.github.com/repos/$owner/$repo/releases/assets/$($asset.id)" `
+    -Headers $headers -ContentType 'application/json; charset=utf-8' `
+    -Body ([Text.Encoding]::UTF8.GetBytes($labelPayload))
 ```
 
 注意：API 方式创建 Release 会自动在 `main` 的最新提交上创建 `v0.5.3` 标签，因此上传压缩包前要先把新版本源码推送到 `main`。更新源码仍可使用方式一的网页上传，或安装 Git 后按方式二推送。
+`name` 查询参数必须使用 ASCII 文件名（如 `DiskCleaner-v0.5.3-win.zip`），中文文件名只能通过 `label` 字段设置。
 
 ## 更新本地发布信息
 
