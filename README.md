@@ -12,7 +12,7 @@
 
 - 源码树中重新构建后运行：`src\App\bin\Release\磁盘清理器-v0.5.2.exe`
 - 免构建压缩包：`dist\磁盘清理器-v0.5.2-win.zip`（内含 `磁盘清理器-v0.5.2.exe`、`DiskCleaner.Core.dll`、`update.json`、`update-sources.json`、`release-notes.json` 和 `README.md`；为控制体积，**不包含 `docs\`、截图、pdb、日志等非运行文件**。解压后运行根目录的 `磁盘清理器-v0.5.2.exe`，下文源码路径仅适用于源码树）
-- 旧版本归档：`src\App\bin\v0.5.1\`、`src\App\bin\v0.5.0\`、`src\App\bin\v0.4.0\`，每个版本目录内同时保留该版本的成品压缩包，命名格式为 `磁盘清理器-v<旧版本号>-win.zip`（例如 `磁盘清理器-v0.5.1-win.zip`）。以后发布新版时，先把上一版的成品文件和同名压缩包放入 `src\App\bin\v<旧版本号>\`，再把当前版本包放到 `dist\` 根目录，避免覆盖旧成品；旧版本归档保存在源码树中，不进入当前发布包。
+- 旧版本归档：`src\App\bin\v0.5.1\`、`src\App\bin\v0.5.0\`、`src\App\bin\v0.4.0\`、`src\App\bin\v0.3.0\`，每个版本目录内同时保留该版本的成品压缩包，命名格式为 `磁盘清理器-v<旧版本号>-win.zip`（例如 `磁盘清理器-v0.5.1-win.zip`）。以后发布新版时，先把上一版的成品文件和同名压缩包放入 `src\App\bin\v<旧版本号>\`，再把当前版本包放到 `dist\` 根目录，避免覆盖旧成品；旧版本归档保存在源码树中，不进入当前发布包。
 - 本机若仍有旧版磁盘清理器在运行，旧的可执行文件可能被占用；请先关闭旧窗口再运行新版或重新构建。发布包应包含上述文件，以压缩包内文件为准
 - 系统要求：Windows 10 1809+ / Windows 11，已安装 .NET Framework 4.8
 - 日志目录：`%LOCALAPPDATA%\DiskCleaner\logs\actions-yyyyMMdd.log`（TSV 格式；注册表残留备份位于其下 `RegistryBackups\`）
@@ -27,6 +27,7 @@
 - **本地客户端优先**：设置页和更新窗口会检查本机是否安装了夸克或夸克网盘客户端。检测到时，更新窗口会提示并优先通过本地客户端打开分享页，设置页“打开分享页”也会优先启动客户端；未检测到时回退默认浏览器。这样可避免浏览器游客状态下无法下载更新包的问题。
 - 多更新源配置仍位于程序目录的 `update-sources.json`，目前支持 `quark_share`、`github_release`、`manifest`、`direct_zip` 四种类型。文件内已放好默认夸克源和一个默认停用的 GitHub Releases 占位源；以后新增 GitHub 时，维护者把 `OWNER/REPO` 替换成自己的仓库、将 `enabled` 改为 `true` 即可。维护者也可直接编辑 `settings.ini` 的 `UpdateSource` 字段或该文件来切换更新源；设置页不再显示更新源列表、输入框或“打开更新源配置”按钮。具体步骤见 [`docs\update-methods.md`](docs\update-methods.md)（该文档位于源码树，不随发布包分发）。
 - 夸克分享目录按 zip 文件名识别版本（例如 `磁盘清理器-v0.5.2-win.zip`）。夸克游客接口可能拒绝直接下载文件，此时会优先用本地夸克客户端打开分享页，未安装或启动失败时回退默认浏览器；使用更新清单/GitHub/直链源且提供正确 SHA256 时，程序可在弹窗中直接下载、校验、解压并重启应用完成更新。更新只覆盖程序目录，不会删除设置、日志或清理备份；失败时暂存目录保留 `apply-update.log`。
+- 源码与各版本发布包的 GitHub 发布步骤见 [`docs\PUBLISH_GITHUB.md`](docs/PUBLISH_GITHUB.md)（位于源码树）；GitHub Releases 会移除发布附件名中的中文，因此仓库里的资产名为 `DiskCleaner-v<版本号>-win.zip`，显示标签保留中文名。
 - 发布新版本时，把文件名含更高版本号的 zip（包含新版 exe、`DiskCleaner.Core.dll`、`update-sources.json` 等）上传到该夸克分享文件夹即可；程序版本号需要同步提高才会识别为更新。仓库不包含夸克账号或自动上传功能。
 
 ## v0.5.2 新增与修复
