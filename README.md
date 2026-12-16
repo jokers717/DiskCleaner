@@ -228,7 +228,7 @@ $msb = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe"
 DiskCleaner/（源码工程目录）
   README.md
   dist/              # 当前版本免构建发布包
-  docs/              # 更新方式说明与本地验证截图（仅源码树，不进入发布包）
+  docs/              # 更新方式说明与 GitHub 发布指南（仅源码树，不进入发布包）
   src/
     Core/     # 规则引擎、安全校验、扫描器、清理器、备份、卸载、残留、日志
     App/      # WPF 界面、页面、对话框、设置、图标与主题；App/bin/v<旧版本号>/ 保留历史版本成品文件
