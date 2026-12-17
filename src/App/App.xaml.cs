@@ -11,6 +11,14 @@ namespace DiskCleaner.App
     {
         private void Application_Startup(object sender, StartupEventArgs e)
         {
+            try
+            {
+                UpdateService.CleanupUpdateResidue(AppInfo.AppDirectory,
+                    System.IO.Path.GetFileName(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName));
+            }
+            catch
+            {
+            }
             AppSettings.Load();
             ThemeManager.Apply();
             DispatcherUnhandledException += OnDispatcherUnhandledException;

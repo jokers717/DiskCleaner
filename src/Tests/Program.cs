@@ -1093,6 +1093,17 @@ namespace DiskCleaner.Tests
 
             string staging = UpdateService.PrepareUpdate(info, appDir, null);
             AssertTrue(File.Exists(Path.Combine(staging, "payload", exeName)), "更新包未正确解压");
+            string currentExe = Path.Combine(appDir, "磁盘清理器-v0.3.1.exe");
+            string oldExe = Path.Combine(appDir, "磁盘清理器-v0.3.0.exe");
+            string otherExe = Path.Combine(appDir, "other-tool.exe");
+            File.WriteAllText(currentExe, "current");
+            File.WriteAllText(oldExe, "old");
+            File.WriteAllText(Path.ChangeExtension(oldExe, ".pdb"), "oldpdb");
+            File.WriteAllText(otherExe, "other");
+            UpdateService.CleanupUpdateResidue(appDir, "磁盘清理器-v0.3.1.exe");
+            AssertTrue(!Directory.Exists(Path.Combine(appDir, "UpdateStaging")), "更新后应自动删除整个 UpdateStaging 目录");
+            AssertTrue(!File.Exists(oldExe) && !File.Exists(Path.ChangeExtension(oldExe, ".pdb")), "更新后应自动删除旧版本 exe 及同名 pdb");
+            AssertTrue(File.Exists(currentExe) && File.Exists(otherExe), "更新清理不应删除当前版本或其他程序文件");
 
             UpdatePackageInfo badHash = UpdateService.ParseManifest(json.Replace(hash, new string('0', 64)), manifestPath);
             badHash.ResolvedPackageSource = info.ResolvedPackageSource;

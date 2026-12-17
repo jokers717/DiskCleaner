@@ -245,6 +245,46 @@ namespace DiskCleaner.Core
             return "磁盘清理器-v" + (versionText ?? string.Empty) + ".exe";
         }
 
+        /// <summary>
+        /// 更新完成（或新版启动）后清理更新残留：整个 UpdateStaging 暂存目录，以及程序目录里
+        /// 除当前版本之外的其他 磁盘清理器-v*.exe（连同同名 pdb）。失败只忽略，不影响程序运行。
+        /// </summary>
+        public static void CleanupUpdateResidue(string appDirectory, string currentExeName)
+        {
+            if (string.IsNullOrEmpty(appDirectory)) return;
+            try
+            {
+                string stagingRoot = Path.Combine(appDirectory, "UpdateStaging");
+                if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
+            }
+            catch
+            {
+            }
+            try
+            {
+                if (!Directory.Exists(appDirectory)) return;
+                string[] exeFiles = Directory.GetFiles(appDirectory, "*.exe", SearchOption.TopDirectoryOnly);
+                for (int i = 0; i < exeFiles.Length; i++)
+                {
+                    string name = Path.GetFileName(exeFiles[i]);
+                    if (string.Equals(name, currentExeName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!name.StartsWith("磁盘清理器-v", StringComparison.OrdinalIgnoreCase)) continue;
+                    try { File.Delete(exeFiles[i]); } catch { }
+                    try
+                    {
+                        string pdb = Path.ChangeExtension(exeFiles[i], ".pdb");
+                        if (File.Exists(pdb)) File.Delete(pdb);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
         public static bool TryParseVersionFromFileName(string fileName, out Version version)
         {
             version = null;
@@ -492,6 +532,8 @@ namespace DiskCleaner.Core
             builder.AppendLine("$exeName = " + QuotePowerShell(exeName));
             builder.AppendLine("$processId = " + processId.ToString(CultureInfo.InvariantCulture));
             builder.AppendLine("$logPath = " + QuotePowerShell(logPath));
+            builder.AppendLine("$stagingDir = Split-Path $payloadDir -Parent");
+            builder.AppendLine("$stagingRoot = Split-Path $stagingDir -Parent");
             builder.AppendLine("try {");
             builder.AppendLine("    $deadline = (Get-Date).AddSeconds(90)");
             builder.AppendLine("    while ((Get-Process -Id $processId -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 300 }");
@@ -499,10 +541,13 @@ namespace DiskCleaner.Core
             builder.AppendLine("    & robocopy $payloadDir $appDir /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null");
             builder.AppendLine("    if ($LASTEXITCODE -ge 8) { throw ('robocopy exit code ' + $LASTEXITCODE) }");
             builder.AppendLine("    Remove-Item -LiteralPath (Join-Path (Split-Path $payloadDir -Parent) 'package.zip') -Force -ErrorAction SilentlyContinue");
+            builder.AppendLine("    Get-ChildItem -LiteralPath $appDir -Filter '磁盘清理器-v*.exe' -File | Where-Object { $_.Name -ne $exeName } | ForEach-Object { try { $oldPdb = [IO.Path]::ChangeExtension($_.FullName, '.pdb'); if (Test-Path -LiteralPath $oldPdb) { Remove-Item -LiteralPath $oldPdb -Force -ErrorAction SilentlyContinue }; Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { } }");
             builder.AppendLine("    Start-Process -FilePath (Join-Path $appDir $exeName) -WorkingDirectory $appDir");
             builder.AppendLine("    Add-Content -LiteralPath $logPath -Value ('OK ' + (Get-Date).ToString('s'))");
             builder.AppendLine("} catch {");
             builder.AppendLine("    Add-Content -LiteralPath $logPath -Value ('FAILED ' + $_.Exception.Message)");
+            builder.AppendLine("} finally {");
+            builder.AppendLine("    try { if (Test-Path -LiteralPath $stagingRoot) { Remove-Item -LiteralPath $stagingRoot -Recurse -Force -ErrorAction SilentlyContinue } } catch { }");
             builder.AppendLine("}");
             return builder.ToString();
         }

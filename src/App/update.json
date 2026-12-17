@@ -3,5 +3,5 @@
   "packageUrl": "",
   "sha256": "",
   "exeName": "磁盘清理器-v0.5.4.exe",
-  "notes": "v0.5.4：普通磁盘清理扫描规则优化。非 C 盘按软件扫描时跳过 game、games 及 gamedata、游戏、游戏目录、游戏数据、游戏文件、游戏存档、steam、steamapps、epic games、epicgames、wegame、battle.net、riot games、gog games、goggames、minecraft、我的世界 等游戏类顶层目录，其中的引擎资源、更新包与反作弊文件不会作为普通应用缓存扫描。Windows 传递优化缓存 \\DeliveryOptimization\\Cache 不再混在“系统与软件临时文件”规则里，单列为“Windows 传递优化缓存”推荐清理项：content.bin、content.phf 等可重建的更新缓存文件，超过 7 天的默认可清理，清理后系统按需重新下载。“日志与安全”页新增“游戏目录不扫，传递优化缓存单列安全规则”的说明。"
+  "notes": "v0.5.4：普通磁盘清理扫描规则优化。非 C 盘按软件扫描时跳过 game、games 及 gamedata、游戏、游戏目录、游戏数据、游戏文件、游戏存档、steam、steamapps、epic games、epicgames、wegame、battle.net、riot games、gog games、goggames、minecraft、我的世界 等游戏类顶层目录，其中的引擎资源、更新包与反作弊文件不会作为普通应用缓存扫描。Windows 传递优化缓存 \\DeliveryOptimization\\Cache 不再混在“系统与软件临时文件”规则里，单列为“Windows 传递优化缓存”推荐清理项：content.bin、content.phf 等可重建的更新缓存文件，超过 7 天的默认可清理，清理后系统按需重新下载。“日志与安全”页新增“游戏目录不扫，传递优化缓存单列安全规则”的说明。\n弹窗自动更新完成后自动清理 UpdateStaging 更新暂存目录和旧版本 exe 文件。"
 }
