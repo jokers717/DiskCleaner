@@ -46,6 +46,11 @@ namespace DiskCleaner.Core
             "recovery", "perflogs", "msocache", "config.msi", "program files", "program files (x86)",
             "programdata", "users", "documents and settings", "windowsapps", "xboxgames",
             "steamlibrary", "deliveryoptimization", "onedrive", "onedrivetemp", "temp", "tmp",
+            // 游戏目录体量通常很大，里面的 Cache/Temp 多为引擎资源和反作弊数据，
+            // 不能按“应用容器”去扫；游戏路径不纳入通用清理规则（含中英文常见游戏目录名与游戏平台）。
+            "game", "games", "gamedata", "game data", "game_data", "gamesdata", "游戏", "游戏目录",
+            "游戏数据", "游戏文件", "游戏存档", "steam", "steamapps", "epic games", "epicgames",
+            "wegame", "battle.net", "riot games", "gog games", "goggames", "minecraft", "我的世界",
             "msdownld.tmp", "$windows.~bt", "$windows.~ws", "backup", "backups", "wechat", "weixin",
             "wechat files", "xwechat_files", "tencent", "tencent files", "qq", "qqnt", ".tmpdiag",
             "log", "logs", "日志"
@@ -187,6 +192,7 @@ namespace DiskCleaner.Core
             }
 
             List<CleanupTarget> systemTemp = new List<CleanupTarget>();
+            List<CleanupTarget> deliveryOptimization = BuildDeliveryOptimizationTargets(driveRoot);
             if (!string.IsNullOrEmpty(driveRoot))
             {
                 AddDriveRootTargets(driveRoot, logs, caches, systemTemp, otherCaches);
@@ -215,6 +221,12 @@ namespace DiskCleaner.Core
                 rules.Add(MakeRule("system_temp" + suffix, "系统与软件临时文件",
                     "清理磁盘根目录下 Temp、OneDriveTemp、msdownld.tmp 以及 Windows 传递优化缓存中超过 7 天的临时文件和更新缓存；不涉及系统目录与个人文档。",
                     "临时文件", "\uE74D", "#A7B4C6", RiskLevel.Safe, DeleteMode.Permanent, false, null, systemTemp, true, true));
+            }
+            if (deliveryOptimization.Count > 0)
+            {
+                rules.Add(MakeRule("delivery_optimization" + suffix, "Windows 传递优化缓存",
+                    "清理磁盘根目录 DeliveryOptimization\\Cache 中超过 7 天的系统更新传递缓存（content.bin 等）；这是 Windows 更新分发用的可重建缓存，删除后系统会按需重新下载，不影响已安装更新。",
+                    "系统", "\uE896", "#4DA3FF", RiskLevel.Safe, DeleteMode.Permanent, false, null, deliveryOptimization, false, false));
             }
             if (updaterTargets.Count > 0)
             {
@@ -287,13 +299,25 @@ namespace DiskCleaner.Core
             }
             string[] tempDirectories = new string[]
             {
-                "Temp", "tmp", "msdownld.tmp", "OneDriveTemp", "DeliveryOptimization\\Cache"
+                "Temp", "tmp", "msdownld.tmp", "OneDriveTemp"
             };
             for (int i = 0; i < tempDirectories.Length; i++)
             {
                 AddDirectoryTarget(systemTemp, Path.Combine(normalizedRoot, tempDirectories[i]), "临时文件", CacheFilePatterns, true, 7, false, false);
                 if (otherCaches != null) AddCandidateTarget(otherCaches, Path.Combine(normalizedRoot, tempDirectories[i]));
             }
+        }
+
+        private static List<CleanupTarget> BuildDeliveryOptimizationTargets(string driveRoot)
+        {
+            List<CleanupTarget> targets = new List<CleanupTarget>();
+            string normalizedRoot = PathService.NormalizePath(driveRoot);
+            if (normalizedRoot.Length == 0) return targets;
+            // 传递优化缓存的名称是 content.bin / content.phf 等，不是常见的 .tmp/.cache 后缀。
+            // 该目录整体都是 Windows 可重建的更新缓存，因此单列成 Safe 规则并放行整目录（至少 7 天）。
+            AddDirectoryTarget(targets, Path.Combine(normalizedRoot, "DeliveryOptimization", "Cache"),
+                "传递优化缓存", new string[] { "*" }, true, 7, false, true);
+            return targets;
         }
 
         public static bool IsUpdaterDirectoryName(string name)
@@ -473,6 +497,7 @@ namespace DiskCleaner.Core
             List<CleanupTarget> systemTemp = new List<CleanupTarget>();
             List<CleanupTarget> rootOtherCaches = new List<CleanupTarget>();
             AddDriveRootTargets(root, rootLogs, rootCaches, systemTemp, rootOtherCaches);
+            List<CleanupTarget> deliveryOptimization = BuildDeliveryOptimizationTargets(root);
             if (rootLogs.Count > 0)
             {
                 rules.Add(MakeRule("app_logs_" + letter, "磁盘根目录旧日志", "清理磁盘根目录 log/logs/CrashDumps 等目录中超过 7 天的旧日志。",
@@ -493,6 +518,12 @@ namespace DiskCleaner.Core
             {
                 rules.Add(MakeRule("system_temp_" + letter, "系统与软件临时文件", "清理磁盘根目录 Temp、OneDriveTemp、msdownld.tmp 等临时文件。",
                     "临时文件", "\uE74D", "#A7B4C6", RiskLevel.Safe, DeleteMode.Permanent, false, null, systemTemp, true, true));
+            }
+            if (deliveryOptimization.Count > 0)
+            {
+                rules.Add(MakeRule("delivery_optimization_" + letter, "Windows 传递优化缓存",
+                    "清理磁盘根目录 DeliveryOptimization\\Cache 中超过 7 天的系统更新传递缓存（content.bin 等）；这是 Windows 更新分发用的可重建缓存，删除后系统会按需重新下载，不影响已安装更新。",
+                    "系统", "\uE896", "#4DA3FF", RiskLevel.Safe, DeleteMode.Permanent, false, null, deliveryOptimization, false, false));
             }
 
             List<CleanupTarget> installers = new List<CleanupTarget>();

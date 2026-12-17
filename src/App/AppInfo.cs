@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Reflection;
 
@@ -14,7 +14,7 @@ namespace DiskCleaner.App
             get
             {
                 Version version = Assembly.GetExecutingAssembly().GetName().Version;
-                return version ?? new Version(0, 5, 3, 0);
+                return version ?? new Version(0, 5, 4, 0);
             }
         }
 

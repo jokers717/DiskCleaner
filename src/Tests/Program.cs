@@ -491,6 +491,7 @@ namespace DiskCleaner.Tests
             string steamCache = Path.Combine(testRoot, "SteamLibrary", "steamapps", "shadercache", "old.tmp");
             string tempFile = Path.Combine(testRoot, "Temp", "old.tmp");
             string delivery = Path.Combine(testRoot, "DeliveryOptimization", "Cache", "old.tmp");
+            string deliveryContent = Path.Combine(testRoot, "DeliveryOptimization", "Cache", "content.bin");
             string oldExe = Path.Combine(downloads, "old-setup.exe");
             string oldZip = Path.Combine(downloads, "old-archive.zip");
             string oldPart = Path.Combine(downloads, "old-download.part");
@@ -509,6 +510,7 @@ namespace DiskCleaner.Tests
             WriteAgedFile(steamCache, "shader cache", old);
             WriteAgedFile(tempFile, "temp", old);
             WriteAgedFile(delivery, "delivery cache", old);
+            WriteAgedFile(deliveryContent, "delivery content", old);
             WriteAgedFile(oldExe, "MZ fake", old);
             WriteAgedFile(oldZip, "PK fake", old);
             WriteAgedFile(oldPart, "PK fake partial", old);
@@ -523,8 +525,10 @@ namespace DiskCleaner.Tests
             CleanupRule logRule = FindRule(rules, "app_logs_T");
             CleanupRule cacheRule = FindRule(rules, "app_caches_T");
             CleanupRule tempRule = FindRule(rules, "system_temp_T");
+            CleanupRule deliveryRule = FindRule(rules, "delivery_optimization_T");
             CleanupRule installerRule = FindRule(rules, "old_installers_T");
             AssertTrue(logRule != null && cacheRule != null && tempRule != null && installerRule != null, "扩展垃圾规则缺失");
+            AssertTrue(deliveryRule != null && deliveryRule.Risk == RiskLevel.Safe, "传递优化缓存应为单独的安全规则");
 
             RuleScanner scanner = new RuleScanner();
             ScanSnapshot logSnap = scanner.Scan(logRule, CancellationToken.None);
@@ -546,10 +550,14 @@ namespace DiskCleaner.Tests
             ScanSnapshot candidateSnap = scanner.Scan(candidateRule, CancellationToken.None);
             AssertTrue(ContainsPath(candidateSnap.Files, cacheFont), "需确认规则应能列出缓存里的字体供用户查看");
             ScanSnapshot tempSnap = scanner.Scan(tempRule, CancellationToken.None);
-            AssertTrue(tempSnap.FileCount == 2
-                && ContainsPath(tempSnap.Files, tempFile)
-                && ContainsPath(tempSnap.Files, delivery),
-                "临时文件规则应扫描磁盘根目录临时目录和传递优化缓存");
+            AssertTrue(tempSnap.FileCount == 1
+                && ContainsPath(tempSnap.Files, tempFile),
+                "临时文件规则只应扫描 Temp；传递优化缓存已独立成安全规则");
+            ScanSnapshot deliverySnap = scanner.Scan(deliveryRule, CancellationToken.None);
+            AssertTrue(deliverySnap.FileCount == 2
+                && ContainsPath(deliverySnap.Files, delivery)
+                && ContainsPath(deliverySnap.Files, deliveryContent),
+                "传递优化缓存应扫描 content.bin 等全部可重建更新缓存文件");
             ScanSnapshot installerSnap = scanner.Scan(installerRule, CancellationToken.None);
             AssertTrue(installerSnap.FileCount == 4
                 && ContainsPath(installerSnap.Files, oldExe)
@@ -570,6 +578,8 @@ namespace DiskCleaner.Tests
             string rootCache = Path.Combine(testRoot, "Cache", "old.tmp");
             string weChatLog = Path.Combine(testRoot, "WeChat", "logs", "old.log");
             string weChatCache = Path.Combine(testRoot, "WeChat", "Cache", "old.dat");
+            string gameCache = Path.Combine(testRoot, "game", "yysls", "Cache", "old.tmp");
+            string gamesLog = Path.Combine(testRoot, "Games", "Demo", "logs", "old.log");
             string programFilesLog = Path.Combine(testRoot, "Program Files", "DemoApp", "logs", "old.log");
             DateTime old = DateTime.UtcNow.AddDays(-40);
             WriteAgedFile(topAppLog, "top app log", old);
@@ -578,6 +588,8 @@ namespace DiskCleaner.Tests
             WriteAgedFile(rootCache, "root cache", old);
             WriteAgedFile(weChatLog, "wechat log", old);
             WriteAgedFile(weChatCache, "wechat cache", old);
+            WriteAgedFile(gameCache, "game engine cache", old);
+            WriteAgedFile(gamesLog, "game log", old);
             WriteAgedFile(programFilesLog, "program files log", old);
 
             AppJunkRuleProvider provider = new AppJunkRuleProvider(new PathService());
@@ -596,6 +608,8 @@ namespace DiskCleaner.Tests
             AssertTrue(ContainsPath(cacheSnap.Files, topAppCache) && ContainsPath(cacheSnap.Files, rootCache),
                 "应扫描顶层自定义应用缓存和磁盘根目录缓存");
             AssertTrue(!ContainsPath(cacheSnap.Files, weChatCache), "微信缓存应留给微信专清模块");
+            AssertTrue(!ContainsPath(cacheSnap.Files, gameCache) && !ContainsPath(logSnap.Files, gamesLog),
+                "game/games 游戏目录不应作为应用容器被通用规则扫描");
         }
 
         private static void TestDefragService()
