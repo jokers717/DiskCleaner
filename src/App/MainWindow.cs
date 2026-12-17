@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -71,6 +72,7 @@ namespace DiskCleaner.App
             Content = root;
             ApplyBackgroundAppearance();
             ThemeManager.ThemeChanged += OnThemeChanged;
+            Closing += OnMainWindowClosing;
             Closed += OnMainWindowClosed;
             _navReady = true;
             NavigateTo("overview");
@@ -80,6 +82,16 @@ namespace DiskCleaner.App
         private async void OnMainWindowLoaded(object sender, RoutedEventArgs e)
         {
             Loaded -= OnMainWindowLoaded;
+            // 从 exe 启动时主动置顶并激活一次，避免窗口被其他程序挡在后面。
+            try
+            {
+                Topmost = true;
+                Activate();
+                Dispatcher.BeginInvoke(new Action(delegate { Topmost = false; }));
+            }
+            catch
+            {
+            }
             try
             {
                 ReleaseNotesUi.ShowAfterUpdateIfNeeded(this);
@@ -91,14 +103,14 @@ namespace DiskCleaner.App
             if (!AppSettings.AutoCheckUpdates) return;
             try
             {
-                UpdateCheckResult result = await Task.Run(() => UpdateUi.Check(AppSettings.UpdateSource ?? string.Empty));
-                if (result.Package.IsNewer)
+                UpdateCheckSummary summary = await Task.Run(() => UpdateUi.CheckAll());
+                if (summary.Selected != null && summary.Selected.Package != null && summary.Selected.Package.IsNewer)
                 {
                     if (!string.Equals(_currentPageKey, "settings", StringComparison.OrdinalIgnoreCase))
                     {
                         _services.SetUpdateNotification(true);
                     }
-                    UpdateUi.ShowFound(this, result);
+                    UpdateUi.ShowFound(this, summary.Selected);
                 }
                 else
                 {
@@ -193,7 +205,20 @@ namespace DiskCleaner.App
         private void OnMainWindowClosed(object sender, EventArgs e)
         {
             ThemeManager.ThemeChanged -= OnThemeChanged;
+            Closing -= OnMainWindowClosing;
             Closed -= OnMainWindowClosed;
+        }
+
+        private void OnMainWindowClosing(object sender, CancelEventArgs e)
+        {
+            if (!string.Equals(_currentPageKey, "settings", StringComparison.OrdinalIgnoreCase)) return;
+            FrameworkElement page;
+            if (!_pages.TryGetValue("settings", out page)) return;
+            SettingsPage settingsPage = page as SettingsPage;
+            if (settingsPage != null && !settingsPage.SaveSettingsOnLeave())
+            {
+                e.Cancel = true;
+            }
         }
 
         private void ApplyBackgroundAppearance()
@@ -324,6 +349,15 @@ namespace DiskCleaner.App
             string error;
             if (AdminUtil.RestartElevated(out error))
             {
+                FrameworkElement settingsElement;
+                SettingsPage settingsPage = _pages.TryGetValue("settings", out settingsElement)
+                    ? settingsElement as SettingsPage
+                    : null;
+                if (settingsPage != null)
+                {
+                    // 先把仍然有效的设置保存一次，并阻止关闭窗口时再次触发保存失败对话框。
+                    settingsPage.PrepareForElevatedRestart();
+                }
                 Application.Current.Shutdown();
                 return;
             }
@@ -333,6 +367,25 @@ namespace DiskCleaner.App
         public void NavigateTo(string key)
         {
             if (string.IsNullOrEmpty(key) || _switching) return;
+            if (string.Equals(key, _currentPageKey, StringComparison.OrdinalIgnoreCase)) return;
+            if (string.Equals(_currentPageKey, "settings", StringComparison.OrdinalIgnoreCase))
+            {
+                FrameworkElement settingsElement;
+                SettingsPage settingsPage = _pages.TryGetValue("settings", out settingsElement)
+                    ? settingsElement as SettingsPage
+                    : null;
+                if (settingsPage != null && !settingsPage.SaveSettingsOnLeave())
+                {
+                    RadioButton settingsButton;
+                    if (_navButtons.TryGetValue("settings", out settingsButton))
+                    {
+                        _navReady = false;
+                        settingsButton.IsChecked = true;
+                        _navReady = true;
+                    }
+                    return;
+                }
+            }
             _currentPageKey = key;
             if (string.Equals(key, "settings", StringComparison.OrdinalIgnoreCase))
             {

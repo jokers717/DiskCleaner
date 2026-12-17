@@ -20,6 +20,7 @@ namespace DiskCleaner.App
             public TextBlock DetailText;
             public CheckBox Check;
             public Button DetailsButton;
+            public Border Card;
         }
 
         private sealed class CleanSummary
@@ -127,7 +128,7 @@ namespace DiskCleaner.App
             page.Children.Add(BuildSectionActions(true));
             page.Children.Add(_recommendedPanel);
 
-            page.Children.Add(Ui.SectionHeader("需确认清理项", "默认不勾选，清理前会要求逐类确认。"));
+            page.Children.Add(Ui.SectionHeader("需确认清理项", null));
             _confirmHint.Margin = new Thickness(0, -2, 0, 8);
             page.Children.Add(_confirmHint);
             page.Children.Add(BuildSectionActions(false));
@@ -434,6 +435,11 @@ namespace DiskCleaner.App
                     scanItems[i].ApplyScan(snapshots[i], policy);
                     UpdateCard(scanItems[i]);
                 }
+                for (int i = scanItems.Count - 1; i >= 0; i--)
+                {
+                    CleanupItem scanned = scanItems[i];
+                    if (scanned.HasScanned && !scanned.HasError && scanned.FileCount == 0) RemoveEmptyItem(scanned);
+                }
                 _statusText.Text = "扫描完成。请核对清理项后点击“清理所选”。";
             }
             catch (OperationCanceledException)
@@ -624,6 +630,7 @@ namespace DiskCleaner.App
             refs.DetailText = detailText;
             refs.Check = check;
             refs.DetailsButton = details;
+            refs.Card = card;
             _cards[item] = refs;
 
             if (item.Risk == RiskLevel.Safe && !item.RequiresCheckConfirmation) _recommendedPanel.Children.Add(card);
@@ -658,6 +665,21 @@ namespace DiskCleaner.App
             UpdateCard(item);
             UpdateSummary();
             UpdateActionButtons();
+        }
+
+        private void RemoveEmptyItem(CleanupItem item)
+        {
+            CardRefs refs;
+            if (_cards.TryGetValue(item, out refs))
+            {
+                if (refs.Card != null)
+                {
+                    _recommendedPanel.Children.Remove(refs.Card);
+                    _confirmPanel.Children.Remove(refs.Card);
+                }
+                _cards.Remove(item);
+            }
+            _items.Remove(item);
         }
 
         private void UpdateCard(CleanupItem item)

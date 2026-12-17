@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Media;
 using System.Windows.Threading;
 using DiskCleaner.Core;
 
@@ -24,7 +25,12 @@ namespace DiskCleaner.App
         private readonly RadioButton _tabDup = new RadioButton();
         private readonly List<RadioButton> _driveRadios = new List<RadioButton>();
         private readonly List<RadioButton> _sizeRadios = new List<RadioButton>();
-        private readonly DataGrid _largeGrid = new DataGrid();
+        private readonly StackPanel _largeListPanel = new StackPanel();
+        private readonly HashSet<string> _expandedLargeDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _largeShowAllFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _largeShowAllDirs;
+        private readonly List<CheckBox> _dupFolderChecks = new List<CheckBox>();
+        private readonly List<List<DuplicateFileEntry>> _dupFolderCheckFiles = new List<List<DuplicateFileEntry>>();
         private readonly TextBlock _largeSummary = Ui.Text("尚未扫描。", 12.5, "TextBrush", true);
         private readonly TextBlock _dupSummary = Ui.Text("尚未扫描。", 12.5, "TextBrush", true);
         private readonly TextBlock _largeStatus = Ui.Text("", 12, "MutedBrush", false);
@@ -177,18 +183,14 @@ namespace DiskCleaner.App
             selectRow.Children.Add(clear);
             _largePanel.Children.Add(selectRow);
 
-            _largeGrid.Height = 400;
-            _largeGrid.Margin = new Thickness(0, 10, 0, 0);
-            _largeGrid.IsReadOnly = true;
-            _largeGrid.CanUserSortColumns = false;
-            _largeGrid.Columns.Add(Ui.CheckColumn("", "IsSelected", 38, OnLargeCheckClick, "CanSelect"));
-            _largeGrid.Columns.Add(Ui.IconTextColumn("文件名", "Name", "Path", new DataGridLength(2, DataGridLengthUnitType.Star), true, true, null));
-            _largeGrid.Columns.Add(Ui.TextColumn("大小", "SizeText", 90, false));
-            _largeGrid.Columns.Add(Ui.TextColumn("修改时间", "LastWriteText", 132, false));
-            _largeGrid.Columns.Add(Ui.TextColumn("所在目录", "DirectoryPath", new DataGridLength(2.2, DataGridLengthUnitType.Star), true, false, null));
-            _largeGrid.Columns.Add(Ui.CheckColumn("重要", "IsImportant", 54, null, null));
-            _largeGrid.Columns.Add(Ui.LinkColumn("原始位置", "定位", 70, OnLargeLocateClick));
-            _largePanel.Children.Add(_largeGrid);
+            TextBlock largeHint = Ui.Text("文件按所在文件夹归类：点击文件夹行可展开或收起；折叠时勾选文件夹右侧的 √ 可一键勾选该文件夹内的全部文件。", 11, "MutedBrush", false);
+            largeHint.Margin = new Thickness(0, 8, 0, 0);
+            largeHint.TextWrapping = TextWrapping.Wrap;
+            _largePanel.Children.Add(largeHint);
+            ScrollViewer largeScroll = Ui.Scroll(_largeListPanel);
+            largeScroll.Height = 400;
+            largeScroll.Margin = new Thickness(0, 8, 0, 0);
+            _largePanel.Children.Add(largeScroll);
         }
 
         private void BuildDuplicatePanel()
@@ -585,7 +587,10 @@ namespace DiskCleaner.App
         private void ClearLargeResults()
         {
             _largeEntries = new List<LargeFileEntry>();
-            _largeGrid.ItemsSource = null;
+            _expandedLargeDirs.Clear();
+            _largeShowAllFiles.Clear();
+            _largeShowAllDirs = false;
+            _largeListPanel.Children.Clear();
             _largeScanned = false;
             _scanLargeButton.Content = "扫描大文件";
             _largeStatus.Text = "";
@@ -659,7 +664,10 @@ namespace DiskCleaner.App
                 }
                 _largeEntries = result.Files;
                 _largeScanned = true;
-                _largeGrid.ItemsSource = _largeEntries;
+                _expandedLargeDirs.Clear();
+                _largeShowAllFiles.Clear();
+                _largeShowAllDirs = false;
+                RenderLargeList();
                 if (_largeEntries.Count == 0)
                 {
                     _largeStatus.Text = "扫描完成：未发现大于等于 " + SizeUtil.Format(minSize) + " 的文件。";
@@ -745,6 +753,8 @@ namespace DiskCleaner.App
         private void RenderDupGroups()
         {
             _dupGroupsPanel.Children.Clear();
+            _dupFolderChecks.Clear();
+            _dupFolderCheckFiles.Clear();
             if (_dupGroups.Count == 0)
             {
                 TextBlock empty = Ui.Text("没有发现达到阈值的重复文件组。", 12.5, "MutedBrush", false);
@@ -775,99 +785,184 @@ namespace DiskCleaner.App
 
                 StackPanel body = new StackPanel();
                 body.Margin = new Thickness(0, 8, 0, 0);
+
+                Dictionary<string, List<DuplicateFileEntry>> folders = new Dictionary<string, List<DuplicateFileEntry>>(StringComparer.OrdinalIgnoreCase);
+                List<string> folderOrder = new List<string>();
                 for (int f = 0; f < group.Files.Count; f++)
                 {
                     DuplicateFileEntry entry = group.Files[f];
-                    Grid row = new Grid();
-                    row.DataContext = entry;
-                    row.ColumnDefinitions.Add(Ui.Column(new GridLength(28)));
-                    row.ColumnDefinitions.Add(Ui.Column(new GridLength(22)));
-                    row.ColumnDefinitions.Add(Ui.Column(new GridLength(1, GridUnitType.Star)));
-                    row.ColumnDefinitions.Add(Ui.Column(new GridLength(84)));
-                    row.ColumnDefinitions.Add(Ui.Column(new GridLength(128)));
-                    row.ColumnDefinitions.Add(Ui.Column(new GridLength(42)));
-                    row.ColumnDefinitions.Add(Ui.Column(new GridLength(60)));
-                    row.ColumnDefinitions.Add(Ui.Column(new GridLength(42)));
-                    row.Margin = new Thickness(0, 4, 0, 0);
-                    row.Height = 38;
-
-                    CheckBox check = new CheckBox();
-                    check.VerticalAlignment = VerticalAlignment.Center;
-                    check.SetBinding(ToggleButton.IsCheckedProperty, new Binding("IsSelected") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
-                    check.SetBinding(UIElement.IsEnabledProperty, new Binding("CanSelect"));
-                    check.Click += OnDupCheckClick;
-                    row.Children.Add(check);
-
-                    Image fileIcon = new Image();
-                    fileIcon.Width = 17;
-                    fileIcon.Height = 17;
-                    fileIcon.VerticalAlignment = VerticalAlignment.Center;
-                    fileIcon.Source = IconService.GetFileIcon(entry.Path);
-                    Grid.SetColumn(fileIcon, 1);
-                    row.Children.Add(fileIcon);
-
-                    TextBlock pathText = Ui.Text(entry.Path, 11.5, "TextBrush", false);
-                    pathText.TextWrapping = TextWrapping.NoWrap;
-                    pathText.TextTrimming = TextTrimming.CharacterEllipsis;
-                    pathText.ToolTip = entry.Path;
-                    pathText.VerticalAlignment = VerticalAlignment.Center;
-                    Grid.SetColumn(pathText, 2);
-                    row.Children.Add(pathText);
-
-                    TextBlock sizeText = Ui.Text(entry.SizeText, 11.5, "TextBrush", false);
-                    sizeText.VerticalAlignment = VerticalAlignment.Center;
-                    Grid.SetColumn(sizeText, 3);
-                    row.Children.Add(sizeText);
-
-                    TextBlock dateText = Ui.Text(entry.LastWriteText, 11, "MutedBrush", false);
-                    dateText.VerticalAlignment = VerticalAlignment.Center;
-                    Grid.SetColumn(dateText, 4);
-                    row.Children.Add(dateText);
-
-                    CheckBox important = new CheckBox();
-                    important.VerticalAlignment = VerticalAlignment.Center;
-                    important.SetBinding(ToggleButton.IsCheckedProperty, new Binding("IsImportant") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
-                    important.Click += OnDupCheckClick;
-                    Grid.SetColumn(important, 5);
-                    row.Children.Add(important);
-
-                    Button keep = Ui.Link("设为保留", null);
-                    keep.VerticalAlignment = VerticalAlignment.Center;
-                    keep.HorizontalAlignment = HorizontalAlignment.Left;
-                    keep.SetBinding(UIElement.IsEnabledProperty, new Binding("CanSelect"));
-                    keep.SetBinding(ContentControl.ContentProperty, new Binding("KeepLabel"));
-                    DuplicateFileEntry capturedEntry = entry;
-                    DuplicateGroup capturedGroup = group;
-                    keep.Click += delegate
+                    string directory = DirectoryOf(entry.Path);
+                    List<DuplicateFileEntry> list;
+                    if (!folders.TryGetValue(directory, out list))
                     {
-                        if (capturedEntry.IsKeep) return;
-                        for (int k = 0; k < capturedGroup.Files.Count; k++)
-                        {
-                            if (capturedGroup.Files[k] != capturedEntry && capturedGroup.Files[k].IsKeep)
-                            {
-                                capturedGroup.Files[k].IsKeep = false;
-                            }
-                        }
-                        capturedEntry.IsKeep = true;
-                        capturedEntry.IsSelected = false;
-                        UpdateDupSummary();
-                        UpdateAllSummaries();
-                    };
-                    Grid.SetColumn(keep, 6);
-                    row.Children.Add(keep);
-
-                    Button locate = Ui.Link("定位", null);
-                    locate.VerticalAlignment = VerticalAlignment.Center;
-                    locate.HorizontalAlignment = HorizontalAlignment.Left;
-                    locate.Click += delegate
-                    {
-                        AppDialogs.OpenLocation(Window.GetWindow(this), capturedEntry.Path);
-                    };
-                    Grid.SetColumn(locate, 7);
-                    row.Children.Add(locate);
-
-                    body.Children.Add(row);
+                        list = new List<DuplicateFileEntry>();
+                        folders[directory] = list;
+                        folderOrder.Add(directory);
+                    }
+                    list.Add(entry);
                 }
+
+                for (int d = 0; d < folderOrder.Count; d++)
+                {
+                    string directory = folderOrder[d];
+                    List<DuplicateFileEntry> folderFiles = folders[directory];
+                    StackPanel folderBlock = new StackPanel();
+
+                    DockPanel folderHeader = new DockPanel();
+                    folderHeader.LastChildFill = true;
+                    folderHeader.Margin = new Thickness(0, 4, 0, 0);
+
+                    CheckBox folderCheck = new CheckBox();
+                    folderCheck.VerticalAlignment = VerticalAlignment.Center;
+                    folderCheck.IsThreeState = true;
+                    folderCheck.Margin = new Thickness(8, 0, 4, 0);
+                    folderCheck.ToolTip = "一键勾选 / 取消该文件夹内的全部重复文件";
+                    folderCheck.IsChecked = ComputeFolderCheck(folderFiles);
+                    List<DuplicateFileEntry> capturedFolderFiles = folderFiles;
+                    folderCheck.Click += delegate
+                    {
+                        bool all = true;
+                        for (int k = 0; k < capturedFolderFiles.Count; k++)
+                        {
+                            if (capturedFolderFiles[k].CanSelect && !capturedFolderFiles[k].IsSelected) { all = false; break; }
+                        }
+                        bool target = !all;
+                        for (int k = 0; k < capturedFolderFiles.Count; k++)
+                        {
+                            if (capturedFolderFiles[k].CanSelect) capturedFolderFiles[k].IsSelected = target;
+                        }
+                        Dispatcher.BeginInvoke(new Action(delegate { RefreshDupFolderChecks(); UpdateDupSummary(); }));
+                    };
+                    DockPanel.SetDock(folderCheck, Dock.Right);
+                    folderHeader.Children.Add(folderCheck);
+                    _dupFolderChecks.Add(folderCheck);
+                    _dupFolderCheckFiles.Add(folderFiles);
+
+                    StackPanel folderText = new StackPanel();
+                    Button folderToggle = Ui.Link("▸ " + directory, null);
+                    folderToggle.HorizontalAlignment = HorizontalAlignment.Left;
+                    folderToggle.Padding = new Thickness(0);
+                    folderToggle.ToolTip = "点击展开 / 折叠该文件夹";
+                    folderText.Children.Add(folderToggle);
+                    long folderBytes = 0;
+                    for (int k = 0; k < folderFiles.Count; k++) folderBytes += folderFiles[k].Size;
+                    folderText.Children.Add(Ui.Text("共 " + folderFiles.Count + " 个文件 · " + SizeUtil.Format(folderBytes), 11, "MutedBrush", false));
+                    folderHeader.Children.Add(folderText);
+                    folderBlock.Children.Add(folderHeader);
+
+                    StackPanel dirBody = new StackPanel();
+                    dirBody.Visibility = Visibility.Collapsed;
+                    folderToggle.Click += delegate
+                    {
+                        bool show = dirBody.Visibility != Visibility.Visible;
+                        dirBody.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                        folderToggle.Content = (show ? "▾ " : "▸ ") + directory;
+                    };
+
+                    for (int f = 0; f < folderFiles.Count; f++)
+                    {
+                        DuplicateFileEntry entry = folderFiles[f];
+                        Grid row = new Grid();
+                        row.DataContext = entry;
+                        row.ColumnDefinitions.Add(Ui.Column(new GridLength(28)));
+                        row.ColumnDefinitions.Add(Ui.Column(new GridLength(22)));
+                        row.ColumnDefinitions.Add(Ui.Column(new GridLength(1, GridUnitType.Star)));
+                        row.ColumnDefinitions.Add(Ui.Column(new GridLength(84)));
+                        row.ColumnDefinitions.Add(Ui.Column(new GridLength(128)));
+                        row.ColumnDefinitions.Add(Ui.Column(new GridLength(42)));
+                        row.ColumnDefinitions.Add(Ui.Column(new GridLength(60)));
+                        row.ColumnDefinitions.Add(Ui.Column(new GridLength(42)));
+                        row.Margin = new Thickness(0, 4, 0, 0);
+                        row.Height = 42;
+
+                        CheckBox check = new CheckBox();
+                        check.VerticalAlignment = VerticalAlignment.Center;
+                        check.SetBinding(ToggleButton.IsCheckedProperty, new Binding("IsSelected") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+                        check.SetBinding(UIElement.IsEnabledProperty, new Binding("CanSelect"));
+                        check.Click += OnDupCheckClick;
+                        row.Children.Add(check);
+
+                        Image fileIcon = new Image();
+                        fileIcon.Width = 17;
+                        fileIcon.Height = 17;
+                        fileIcon.VerticalAlignment = VerticalAlignment.Center;
+                        fileIcon.Source = IconService.GetFileIcon(entry.Path);
+                        Grid.SetColumn(fileIcon, 1);
+                        row.Children.Add(fileIcon);
+
+                        StackPanel nameAndPath = new StackPanel();
+                        nameAndPath.VerticalAlignment = VerticalAlignment.Center;
+                        TextBlock nameText = Ui.Text(entry.Name, 11.5, "TextBrush", true);
+                        nameText.TextWrapping = TextWrapping.NoWrap;
+                        nameText.TextTrimming = TextTrimming.CharacterEllipsis;
+                        nameText.ToolTip = entry.Path;
+                        nameAndPath.Children.Add(nameText);
+                        TextBlock pathText = Ui.Text(entry.Path, 10.5, "MutedBrush", false);
+                        pathText.TextWrapping = TextWrapping.NoWrap;
+                        pathText.TextTrimming = TextTrimming.CharacterEllipsis;
+                        pathText.ToolTip = entry.Path;
+                        nameAndPath.Children.Add(pathText);
+                        Grid.SetColumn(nameAndPath, 2);
+                        row.Children.Add(nameAndPath);
+
+                        TextBlock sizeText = Ui.Text(entry.SizeText, 11.5, "TextBrush", false);
+                        sizeText.VerticalAlignment = VerticalAlignment.Center;
+                        Grid.SetColumn(sizeText, 3);
+                        row.Children.Add(sizeText);
+
+                        TextBlock dateText = Ui.Text(entry.LastWriteText, 11, "MutedBrush", false);
+                        dateText.VerticalAlignment = VerticalAlignment.Center;
+                        Grid.SetColumn(dateText, 4);
+                        row.Children.Add(dateText);
+
+                        CheckBox important = new CheckBox();
+                        important.VerticalAlignment = VerticalAlignment.Center;
+                        important.SetBinding(ToggleButton.IsCheckedProperty, new Binding("IsImportant") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+                        important.Click += OnDupCheckClick;
+                        Grid.SetColumn(important, 5);
+                        row.Children.Add(important);
+
+                        Button keep = Ui.Link("设为保留", null);
+                        keep.VerticalAlignment = VerticalAlignment.Center;
+                        keep.HorizontalAlignment = HorizontalAlignment.Left;
+                        keep.SetBinding(UIElement.IsEnabledProperty, new Binding("CanSelect"));
+                        keep.SetBinding(ContentControl.ContentProperty, new Binding("KeepLabel"));
+                        DuplicateFileEntry capturedEntry = entry;
+                        DuplicateGroup capturedGroup = group;
+                        keep.Click += delegate
+                        {
+                            if (capturedEntry.IsKeep) return;
+                            for (int k = 0; k < capturedGroup.Files.Count; k++)
+                            {
+                                if (capturedGroup.Files[k] != capturedEntry && capturedGroup.Files[k].IsKeep)
+                                {
+                                    capturedGroup.Files[k].IsKeep = false;
+                                }
+                            }
+                            capturedEntry.IsKeep = true;
+                            capturedEntry.IsSelected = false;
+                            UpdateDupSummary();
+                            UpdateAllSummaries();
+                        };
+                        Grid.SetColumn(keep, 6);
+                        row.Children.Add(keep);
+
+                        Button locate = Ui.Link("定位", null);
+                        locate.VerticalAlignment = VerticalAlignment.Center;
+                        locate.HorizontalAlignment = HorizontalAlignment.Left;
+                        locate.Click += delegate
+                        {
+                            AppDialogs.OpenLocation(Window.GetWindow(this), capturedEntry.Path);
+                        };
+                        Grid.SetColumn(locate, 7);
+                        row.Children.Add(locate);
+
+                        dirBody.Children.Add(row);
+                    }
+                    folderBlock.Children.Add(dirBody);
+                    body.Children.Add(folderBlock);
+                }
+
                 panel.Children.Add(body);
                 card.Child = panel;
                 _dupGroupsPanel.Children.Add(card);
@@ -887,14 +982,261 @@ namespace DiskCleaner.App
             }
         }
 
+        private static string DirectoryOf(string path)
+        {
+            try
+            {
+                string directory = System.IO.Path.GetDirectoryName(path);
+                return string.IsNullOrEmpty(directory) ? (path ?? "") : directory;
+            }
+            catch
+            {
+                return path ?? "";
+            }
+        }
+
+        private void RenderLargeList()
+        {
+            _largeListPanel.Children.Clear();
+            if (_largeEntries.Count == 0) return;
+            Dictionary<string, List<LargeFileEntry>> folders = new Dictionary<string, List<LargeFileEntry>>(StringComparer.OrdinalIgnoreCase);
+            List<string> order = new List<string>();
+            for (int i = 0; i < _largeEntries.Count; i++)
+            {
+                LargeFileEntry item = _largeEntries[i];
+                string dir = DirectoryOf(item.Path);
+                List<LargeFileEntry> list;
+                if (!folders.TryGetValue(dir, out list))
+                {
+                    list = new List<LargeFileEntry>();
+                    folders[dir] = list;
+                    order.Add(dir);
+                }
+                list.Add(item);
+            }
+            int dirLimit = _largeShowAllDirs ? order.Count : Math.Min(10, order.Count);
+            for (int g = 0; g < dirLimit; g++)
+            {
+                string dir = order[g];
+                List<LargeFileEntry> files = folders[dir];
+                bool expanded = _expandedLargeDirs.Contains(dir);
+                long bytes = 0;
+                int selected = 0;
+                for (int i = 0; i < files.Count; i++)
+                {
+                    bytes += files[i].Size;
+                    if (files[i].IsSelected) selected++;
+                }
+
+                DockPanel header = new DockPanel();
+                header.LastChildFill = true;
+                header.Margin = new Thickness(0, 4, 0, 4);
+
+                Button open = Ui.Link("打开位置", null);
+                open.Margin = new Thickness(8, 0, 0, 0);
+                open.Tag = dir;
+                open.ToolTip = "在资源管理器中打开该文件夹";
+                open.Click += delegate
+                {
+                    string openError;
+                    ShellService.OpenLocation(dir, out openError);
+                };
+                DockPanel.SetDock(open, Dock.Right);
+                header.Children.Add(open);
+
+                CheckBox folderCheck = new CheckBox();
+                folderCheck.VerticalAlignment = VerticalAlignment.Center;
+                folderCheck.IsThreeState = true;
+                folderCheck.Margin = new Thickness(10, 0, 6, 0);
+                folderCheck.ToolTip = "一键勾选 / 取消该文件夹内的全部大文件";
+                int selectable = 0;
+                for (int i = 0; i < files.Count; i++) { if (files[i].CanSelect) selectable++; }
+                folderCheck.IsChecked = selectable == 0 || selected == 0 ? (bool?)false : (selected == selectable ? true : (bool?)null);
+                folderCheck.Tag = dir;
+                folderCheck.Click += OnLargeFolderCheck;
+                DockPanel.SetDock(folderCheck, Dock.Right);
+                header.Children.Add(folderCheck);
+
+                StackPanel folderText = new StackPanel();
+                Button folderToggle = Ui.Link((expanded ? "▾ " : "▸ ") + dir, null);
+                folderToggle.HorizontalAlignment = HorizontalAlignment.Left;
+                folderToggle.Padding = new Thickness(0);
+                folderToggle.Tag = dir;
+                folderToggle.ToolTip = "点击展开 / 折叠该文件夹";
+                folderToggle.Click += OnLargeFolderToggle;
+                folderText.Children.Add(folderToggle);
+                folderText.Children.Add(Ui.Text("共 " + files.Count + " 个文件 · " + SizeUtil.Format(bytes) + " · 已选 " + selected + " 个", 11, "MutedBrush", false));
+                header.Children.Add(folderText);
+                _largeListPanel.Children.Add(header);
+
+                if (!expanded) continue;
+                int fileLimit = _largeShowAllFiles.Contains(dir) ? files.Count : Math.Min(20, files.Count);
+                for (int f = 0; f < fileLimit; f++)
+                {
+                    LargeFileEntry entry = files[f];
+                    LargeFileEntry captured = entry;
+                    DockPanel row = new DockPanel();
+                    row.LastChildFill = true;
+                    row.Margin = new Thickness(26, 3, 0, 3);
+
+                    Button locate = Ui.Link("定位", null);
+                    locate.Margin = new Thickness(8, 0, 0, 0);
+                    locate.VerticalAlignment = VerticalAlignment.Center;
+                    locate.Click += delegate { AppDialogs.OpenLocation(Window.GetWindow(this), captured.Path); };
+                    DockPanel.SetDock(locate, Dock.Right);
+                    row.Children.Add(locate);
+
+                    CheckBox important = new CheckBox();
+                    important.HorizontalAlignment = HorizontalAlignment.Left;
+                    important.VerticalAlignment = VerticalAlignment.Center;
+                    important.Margin = new Thickness(8, 0, 0, 0);
+                    important.ToolTip = "标记为重要文件";
+                    important.SetBinding(ToggleButton.IsCheckedProperty, new Binding("IsImportant") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+                    DockPanel.SetDock(important, Dock.Right);
+                    row.Children.Add(important);
+
+                    TextBlock dateText = Ui.Text(captured.LastWriteText, 11, "MutedBrush", false);
+                    dateText.Width = 120;
+                    dateText.VerticalAlignment = VerticalAlignment.Center;
+                    DockPanel.SetDock(dateText, Dock.Right);
+                    row.Children.Add(dateText);
+
+                    TextBlock sizeText = Ui.Text(captured.SizeText, 11.5, "TextBrush", false);
+                    sizeText.Width = 82;
+                    sizeText.TextAlignment = TextAlignment.Right;
+                    sizeText.VerticalAlignment = VerticalAlignment.Center;
+                    sizeText.Margin = new Thickness(0, 0, 8, 0);
+                    DockPanel.SetDock(sizeText, Dock.Right);
+                    row.Children.Add(sizeText);
+
+                    CheckBox check = new CheckBox();
+                    check.VerticalAlignment = VerticalAlignment.Center;
+                    check.Margin = new Thickness(0, 0, 6, 0);
+                    check.SetBinding(ToggleButton.IsCheckedProperty, new Binding("IsSelected") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+                    check.SetBinding(UIElement.IsEnabledProperty, new Binding("CanSelect"));
+                    check.Click += OnLargeCheckClick;
+                    DockPanel.SetDock(check, Dock.Left);
+                    row.Children.Add(check);
+
+                    StackPanel texts = new StackPanel();
+                    texts.Margin = new Thickness(0, 2, 8, 2);
+                    TextBlock nameText = Ui.Text(captured.Name, 12, "TextBrush", true);
+                    nameText.TextTrimming = TextTrimming.CharacterEllipsis;
+                    texts.Children.Add(nameText);
+                    TextBlock pathText = Ui.Text(captured.Path, 10.5, "MutedBrush", false);
+                    pathText.TextTrimming = TextTrimming.CharacterEllipsis;
+                    pathText.ToolTip = captured.Path;
+                    texts.Children.Add(pathText);
+                    row.Children.Add(texts);
+                    _largeListPanel.Children.Add(row);
+                }
+                if (fileLimit < files.Count)
+                {
+                    string moreDir = dir;
+                    Button moreFiles = Ui.Link("显示全部（还有 " + (files.Count - fileLimit) + " 个文件）", null);
+                    moreFiles.HorizontalAlignment = HorizontalAlignment.Left;
+                    moreFiles.Margin = new Thickness(26, 2, 0, 4);
+                    moreFiles.Click += delegate
+                    {
+                        _largeShowAllFiles.Add(moreDir);
+                        RenderLargeList();
+                    };
+                    _largeListPanel.Children.Add(moreFiles);
+                }
+            }
+            if (!_largeShowAllDirs && order.Count > dirLimit)
+            {
+                Button moreDirs = Ui.Link("显示全部目录（还有 " + (order.Count - dirLimit) + " 个）", null);
+                moreDirs.HorizontalAlignment = HorizontalAlignment.Left;
+                moreDirs.Margin = new Thickness(0, 4, 0, 4);
+                moreDirs.Click += delegate
+                {
+                    _largeShowAllDirs = true;
+                    RenderLargeList();
+                };
+                _largeListPanel.Children.Add(moreDirs);
+            }
+        }
+
+        private void OnLargeFolderToggle(object sender, RoutedEventArgs e)
+        {
+            Button button = sender as Button;
+            string dir = button == null ? null : button.Tag as string;
+            if (dir == null) return;
+            if (_expandedLargeDirs.Contains(dir)) _expandedLargeDirs.Remove(dir);
+            else _expandedLargeDirs.Add(dir);
+            RenderLargeList();
+        }
+
+        private void OnLargeFolderCheck(object sender, RoutedEventArgs e)
+        {
+            CheckBox box = sender as CheckBox;
+            string dir = box == null ? null : box.Tag as string;
+            if (dir == null) return;
+            bool all = true;
+            int selectable = 0;
+            for (int i = 0; i < _largeEntries.Count; i++)
+            {
+                LargeFileEntry entry = _largeEntries[i];
+                if (!string.Equals(DirectoryOf(entry.Path), dir, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!entry.CanSelect) continue;
+                selectable++;
+                if (!entry.IsSelected) all = false;
+            }
+            bool target = !(selectable > 0 && all);
+            for (int i = 0; i < _largeEntries.Count; i++)
+            {
+                LargeFileEntry entry = _largeEntries[i];
+                if (!string.Equals(DirectoryOf(entry.Path), dir, StringComparison.OrdinalIgnoreCase)) continue;
+                if (entry.CanSelect) entry.IsSelected = target;
+            }
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                RenderLargeList();
+                UpdateLargeSummary();
+            }));
+        }
+
         private void OnLargeCheckClick(object sender, RoutedEventArgs e)
         {
-            Dispatcher.BeginInvoke(new Action(UpdateLargeSummary));
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                RenderLargeList();
+                UpdateLargeSummary();
+            }));
+        }
+
+        private static bool? ComputeFolderCheck(List<DuplicateFileEntry> files)
+        {
+            int selectable = 0;
+            int selected = 0;
+            for (int i = 0; i < files.Count; i++)
+            {
+                if (!files[i].CanSelect) continue;
+                selectable++;
+                if (files[i].IsSelected) selected++;
+            }
+            if (selectable == 0 || selected == 0) return false;
+            if (selected == selectable) return true;
+            return null;
+        }
+
+        private void RefreshDupFolderChecks()
+        {
+            for (int b = 0; b < _dupFolderChecks.Count; b++)
+            {
+                bool? state = ComputeFolderCheck(_dupFolderCheckFiles[b]);
+                if (_dupFolderChecks[b].IsChecked != state) _dupFolderChecks[b].IsChecked = state;
+            }
         }
 
         private void OnDupCheckClick(object sender, RoutedEventArgs e)
         {
-            Dispatcher.BeginInvoke(new Action(UpdateDupSummary));
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                RefreshDupFolderChecks();
+                UpdateDupSummary();
+            }));
         }
 
         private void OnLargeLocateClick(object sender, RoutedEventArgs e)
@@ -910,12 +1252,14 @@ namespace DiskCleaner.App
             {
                 if (_largeEntries[i].CanSelect) _largeEntries[i].IsSelected = true;
             }
+            RenderLargeList();
             UpdateLargeSummary();
         }
 
         private void OnClearLargeClick(object sender, RoutedEventArgs e)
         {
             for (int i = 0; i < _largeEntries.Count; i++) _largeEntries[i].IsSelected = false;
+            RenderLargeList();
             UpdateLargeSummary();
         }
 
@@ -925,6 +1269,7 @@ namespace DiskCleaner.App
             {
                 if (_largeEntries[i].CanSelect) _largeEntries[i].IsSelected = !_largeEntries[i].IsSelected;
             }
+            RenderLargeList();
             UpdateLargeSummary();
         }
 
@@ -935,6 +1280,7 @@ namespace DiskCleaner.App
                 List<DuplicateFileEntry> files = _dupGroups[g].Files;
                 for (int f = 0; f < files.Count; f++) files[f].IsSelected = files[f].CanSelect;
             }
+            RefreshDupFolderChecks();
             UpdateDupSummary();
         }
 
@@ -948,6 +1294,7 @@ namespace DiskCleaner.App
                     if (files[f].CanSelect) files[f].IsSelected = !files[f].IsSelected;
                 }
             }
+            RefreshDupFolderChecks();
             UpdateDupSummary();
         }
 
@@ -958,6 +1305,7 @@ namespace DiskCleaner.App
                 List<DuplicateFileEntry> files = _dupGroups[g].Files;
                 for (int f = 0; f < files.Count; f++) files[f].IsSelected = false;
             }
+            RefreshDupFolderChecks();
             UpdateDupSummary();
         }
 
@@ -1041,7 +1389,7 @@ namespace DiskCleaner.App
                     }
                 }
                 _largeEntries = remaining;
-                _largeGrid.ItemsSource = _largeEntries;
+                RenderLargeList();
                 int successCount = 0;
                 for (int i = 0; i < selected.Count; i++)
                 {

@@ -86,6 +86,9 @@ namespace DiskCleaner.Core
         public int MinAgeDays { get; set; }
         public bool AllowPackageFiles { get; set; }
         public bool AllowTextFiles { get; set; }
+        // 仅用于“需确认”候选规则：允许扫描到程序、文档、字体、模型、音视频、图片等
+        // 非默认勾选的文件，让用户能在文件明细里逐个查看后自行决定；安全分类器仍会检查排除通配符。
+        public bool AllowProtectedFiles { get; set; }
     }
 
     public class CleanupRule

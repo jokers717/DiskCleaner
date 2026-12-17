@@ -390,7 +390,8 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBox">
-                    <ScrollViewer Focusable="False">
+                    <ScrollViewer Focusable="False" CanContentScroll="False"
+                                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                         <ItemsPresenter/>
                     </ScrollViewer>
                 </ControlTemplate>

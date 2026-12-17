@@ -8,25 +8,31 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
 using DiskCleaner.Core;
 
 namespace DiskCleaner.App
 {
     public class FileSelectionWindow : Window
     {
-        private const int InitialVisibleCount = 15;
-
         private readonly AppServices _services;
         private readonly CleanupItem _item;
-        private readonly List<ScannedFile> _visibleFiles = new List<ScannedFile>();
+        private readonly List<FolderRow> _folders = new List<FolderRow>();
+        private readonly List<object> _rows = new List<object>();
+        private readonly HashSet<string> _expandedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<Button> _actionButtons = new List<Button>();
         private readonly ListBox _list;
         private readonly TextBlock _subtitle;
         private readonly TextBlock _selectionText;
         private readonly TextBlock _emptyText;
-        private readonly Button _moreButton;
         private readonly Button _deleteSelectedButton;
-        private bool _showAll;
+        private Button _showAllFoldersButton;
+        private Button _expandToggleButton;
+        private Button _collapseMoreButton;
+        private const int FolderMoreBatch = 15;
+        private const int MoreFileBudget = 500;
+        private int _visibleFolderLimit = 10;
         private bool _busy;
         private bool _refreshing;
 
@@ -56,6 +62,7 @@ namespace DiskCleaner.App
             outer.RowDefinitions.Add(Ui.Row(new GridLength(1, GridUnitType.Auto)));
             outer.RowDefinitions.Add(Ui.Row(new GridLength(1, GridUnitType.Auto)));
             outer.RowDefinitions.Add(Ui.Row(new GridLength(1, GridUnitType.Auto)));
+            outer.RowDefinitions.Add(Ui.Row(new GridLength(1, GridUnitType.Auto)));
 
             StackPanel header = new StackPanel();
             header.Children.Add(Ui.Text(item.Name + " · 文件明细", 20, "TextBrush", true));
@@ -71,16 +78,22 @@ namespace DiskCleaner.App
             selectionBar.Margin = new Thickness(0, 0, 0, 8);
             StackPanel selectionButtons = new StackPanel();
             selectionButtons.Orientation = Orientation.Horizontal;
-            Button selectAll = Ui.Link("同目录全选", OnSelectAllClick);
-            selectAll.ToolTip = "一键勾选列表中所有文件夹里的垃圾文件";
+            _expandToggleButton = Ui.Link("展开全部", OnExpandToggleClick);
+            _expandToggleButton.ToolTip = "展开全部 / 折叠全部（点击循环切换）";
+            _collapseMoreButton = Ui.Link("折叠全部", OnCollapseAllClick);
+            _collapseMoreButton.ToolTip = "折叠全部目录";
+            _collapseMoreButton.Margin = new Thickness(14, 0, 0, 0);
+            _collapseMoreButton.Visibility = Visibility.Collapsed;
             Button invert = Ui.Link("反选", OnInvertClick);
             Button clear = Ui.Link("清空选择", OnClearClick);
             invert.Margin = new Thickness(14, 0, 0, 0);
             clear.Margin = new Thickness(14, 0, 0, 0);
-            selectionButtons.Children.Add(selectAll);
+            selectionButtons.Children.Add(_expandToggleButton);
+            selectionButtons.Children.Add(_collapseMoreButton);
             selectionButtons.Children.Add(invert);
             selectionButtons.Children.Add(clear);
-            _actionButtons.Add(selectAll);
+            _actionButtons.Add(_expandToggleButton);
+            _actionButtons.Add(_collapseMoreButton);
             _actionButtons.Add(invert);
             _actionButtons.Add(clear);
             Grid.SetColumn(selectionButtons, 0);
@@ -104,7 +117,11 @@ namespace DiskCleaner.App
             if (listItemStyle != null) _list.ItemContainerStyle = listItemStyle;
             _list.BorderThickness = new Thickness(0);
             _list.SetResourceReference(Control.BackgroundProperty, "SurfaceBrush");
-            _list.ItemTemplate = BuildRowTemplate();
+            RowTemplateSelector selector = new RowTemplateSelector();
+            selector.FileTemplate = BuildRowTemplate();
+            selector.FolderTemplate = BuildFolderTemplate();
+            selector.MoreTemplate = BuildMoreTemplate();
+            _list.ItemTemplateSelector = selector;
             listHost.Children.Add(_list);
             _emptyText = Ui.Text("该项目已没有文件。", 13, "MutedBrush", false);
             _emptyText.HorizontalAlignment = HorizontalAlignment.Center;
@@ -115,13 +132,20 @@ namespace DiskCleaner.App
             Grid.SetRow(listCard, 2);
             outer.Children.Add(listCard);
 
-            StackPanel moreArea = new StackPanel();
-            moreArea.Orientation = Orientation.Horizontal;
-            moreArea.Margin = new Thickness(0, 8, 0, 0);
-            _moreButton = Ui.Link("查看更多", OnMoreClick);
-            moreArea.Children.Add(_moreButton);
-            Grid.SetRow(moreArea, 3);
-            outer.Children.Add(moreArea);
+            TextBlock hint = Ui.Text(
+                "文件按所在文件夹归类。点击文件夹行可展开或收起；折叠时勾选文件夹行右侧的 √ 可一键勾选该文件夹内的全部文件，再次点击取消勾选。",
+                11.5, "MutedBrush", false);
+            hint.TextWrapping = TextWrapping.Wrap;
+            hint.Margin = new Thickness(0, 8, 0, 0);
+            Grid.SetRow(hint, 3);
+            outer.Children.Add(hint);
+
+            _showAllFoldersButton = Ui.Link("显示全部目录", OnShowAllFoldersClick);
+            _showAllFoldersButton.HorizontalAlignment = HorizontalAlignment.Left;
+            _showAllFoldersButton.Margin = new Thickness(0, 4, 0, 0);
+            _showAllFoldersButton.Visibility = Visibility.Collapsed;
+            Grid.SetRow(_showAllFoldersButton, 6);
+            outer.Children.Add(_showAllFoldersButton);
 
             _subtitle.Text = item.Name + " · 共 " + item.FileCount + " 个文件，合计 " + item.BytesText;
             TextBlock backupNote = Ui.Text(
@@ -171,7 +195,7 @@ namespace DiskCleaner.App
         private DataTemplate BuildRowTemplate()
         {
             FrameworkElementFactory row = new FrameworkElementFactory(typeof(DockPanel));
-            row.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 7, 6, 7));
+            row.SetValue(FrameworkElement.MarginProperty, new Thickness(26, 6, 6, 6));
             row.SetValue(DockPanel.LastChildFillProperty, true);
 
             FrameworkElementFactory delete = new FrameworkElementFactory(typeof(Button));
@@ -267,33 +291,262 @@ namespace DiskCleaner.App
             return template;
         }
 
+        private DataTemplate BuildFolderTemplate()
+        {
+            FrameworkElementFactory row = new FrameworkElementFactory(typeof(DockPanel));
+            row.SetValue(FrameworkElement.MarginProperty, new Thickness(2));
+            row.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
+            row.SetValue(DockPanel.LastChildFillProperty, true);
+            row.AddHandler(UIElement.MouseLeftButtonUpEvent, new MouseButtonEventHandler(OnFolderHeaderClick));
+
+            FrameworkElementFactory open = new FrameworkElementFactory(typeof(Button));
+            open.SetValue(FrameworkElement.StyleProperty, Ui.Style("LinkButton"));
+            open.SetValue(ContentControl.ContentProperty, "打开位置");
+            open.SetValue(FrameworkElement.ToolTipProperty, "在文件资源管理器中打开该文件夹");
+            open.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right);
+            open.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            open.SetValue(FrameworkElement.MarginProperty, new Thickness(10, 0, 0, 0));
+            open.SetValue(DockPanel.DockProperty, Dock.Right);
+            open.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(OnOpenFolderClick));
+            row.AppendChild(open);
+
+            FrameworkElementFactory check = new FrameworkElementFactory(typeof(CheckBox));
+            check.SetBinding(ToggleButton.IsCheckedProperty,
+                new Binding("IsChecked") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+            check.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            check.SetValue(FrameworkElement.MarginProperty, new Thickness(10, 0, 4, 0));
+            check.SetValue(FrameworkElement.ToolTipProperty, "一键勾选 / 取消该文件夹内的全部文件");
+            check.SetValue(DockPanel.DockProperty, Dock.Right);
+            check.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(OnFolderCheckClick));
+            row.AppendChild(check);
+
+            FrameworkElementFactory glyph = new FrameworkElementFactory(typeof(TextBlock));
+            glyph.SetBinding(TextBlock.TextProperty, new Binding("ToggleGlyph"));
+            glyph.SetValue(TextBlock.FontSizeProperty, 13.0);
+            glyph.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Top);
+            glyph.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            glyph.SetValue(FrameworkElement.WidthProperty, 14.0);
+            glyph.SetValue(FrameworkElement.MarginProperty, new Thickness(2, 0, 6, 0));
+            glyph.AddHandler(FrameworkElement.LoadedEvent, new RoutedEventHandler(ApplyMutedTextForeground));
+            glyph.SetValue(DockPanel.DockProperty, Dock.Left);
+            row.AppendChild(glyph);
+
+            FrameworkElementFactory textPanel = new FrameworkElementFactory(typeof(StackPanel));
+            textPanel.SetValue(StackPanel.OrientationProperty, Orientation.Vertical);
+            textPanel.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+            FrameworkElementFactory path = new FrameworkElementFactory(typeof(TextBlock));
+            path.SetBinding(TextBlock.TextProperty, new Binding("DirectoryPath"));
+            path.SetBinding(FrameworkElement.ToolTipProperty, new Binding("DirectoryPath"));
+            path.SetValue(TextBlock.FontSizeProperty, 12.5);
+            path.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+            path.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+            path.AddHandler(FrameworkElement.LoadedEvent, new RoutedEventHandler(ApplyTextForeground));
+            textPanel.AppendChild(path);
+
+            FrameworkElementFactory summary = new FrameworkElementFactory(typeof(TextBlock));
+            summary.SetBinding(TextBlock.TextProperty, new Binding("SummaryText"));
+            summary.SetValue(TextBlock.FontSizeProperty, 11.0);
+            summary.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+            summary.AddHandler(FrameworkElement.LoadedEvent, new RoutedEventHandler(ApplyMutedTextForeground));
+            summary.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 2, 0, 0));
+            textPanel.AppendChild(summary);
+
+            row.AppendChild(textPanel);
+
+            DataTemplate template = new DataTemplate();
+            template.VisualTree = row;
+            return template;
+        }
+
+        private DataTemplate BuildMoreTemplate()
+        {
+            FrameworkElementFactory button = new FrameworkElementFactory(typeof(Button));
+            button.SetValue(FrameworkElement.StyleProperty, Ui.Style("LinkButton"));
+            button.SetBinding(ContentControl.ContentProperty, new Binding("Text"));
+            button.SetValue(FrameworkElement.MarginProperty, new Thickness(30, 2, 0, 4));
+            button.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+            button.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(OnMoreFilesClick));
+            DataTemplate template = new DataTemplate();
+            template.VisualTree = button;
+            return template;
+        }
+
         private void RefreshList()
         {
             _refreshing = true;
             try
             {
-                _visibleFiles.Clear();
-                int count = _showAll ? _item.Files.Count : Math.Min(InitialVisibleCount, _item.Files.Count);
-                for (int i = 0; i < count; i++) _visibleFiles.Add(_item.Files[i]);
-                _list.ItemsSource = null;
-                _list.ItemsSource = _visibleFiles;
-                bool empty = _item.Files.Count == 0;
+                _folders.Clear();
+                Dictionary<string, FolderRow> map = new Dictionary<string, FolderRow>(StringComparer.OrdinalIgnoreCase);
+                List<ScannedFile> files = _item.Files;
+                for (int i = 0; i < files.Count; i++)
+                {
+                    ScannedFile file = files[i];
+                    string directory = GetDirectoryPath(file.Path);
+                    FolderRow folder;
+                    if (!map.TryGetValue(directory, out folder))
+                    {
+                        folder = new FolderRow();
+                        folder.DirectoryPath = directory;
+                        folder.Files = new List<ScannedFile>();
+                        folder.IsExpanded = _expandedDirectories.Contains(directory);
+                        map[directory] = folder;
+                        _folders.Add(folder);
+                    }
+                    folder.Files.Add(file);
+                }
+                for (int i = 0; i < _folders.Count; i++)
+                {
+                    FolderRow folder = _folders[i];
+                    long bytes = 0;
+                    for (int f = 0; f < folder.Files.Count; f++) bytes += folder.Files[f].Size;
+                    folder.SummaryText = "共 " + folder.Files.Count + " 个文件 · " + SizeUtil.Format(bytes);
+                    folder.IsChecked = ComputeChecked(folder.Files);
+                }
+                RebuildRows();
+                UpdateExpandToggleText();
+                int visibleFolders = Math.Min(_visibleFolderLimit, _folders.Count);
+                bool moreFolders = visibleFolders < _folders.Count;
+                _showAllFoldersButton.Visibility = moreFolders ? Visibility.Visible : Visibility.Collapsed;
+                if (moreFolders)
+                {
+                    if (UseMoreMode())
+                    {
+                        _showAllFoldersButton.Content = "查看更多目录（还有 " + (_folders.Count - visibleFolders) + " 个）";
+                        _showAllFoldersButton.ToolTip = "初始显示前 10 个目录；第一次点“查看更多目录”显示到前 15 个，之后每次再多显示 15 个（不足 15 个时显示剩余目录）。每次最多新增 15 个目录，且本次新显示目录合计文件数不能超过 500 个（以完整目录为单位，放不下的目录留到下一次，不自动展开）。";
+                    }
+                    else
+                    {
+                        _showAllFoldersButton.Content = "显示全部目录（还有 " + (_folders.Count - visibleFolders) + " 个）";
+                        _showAllFoldersButton.ToolTip = "显示全部目录";
+                    }
+                }
+                bool empty = files.Count == 0;
                 _list.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
                 _emptyText.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-                _moreButton.Visibility = (!_showAll && _item.Files.Count > InitialVisibleCount)
-                    ? Visibility.Visible : Visibility.Collapsed;
-                if (_moreButton.Visibility == Visibility.Visible)
-                {
-                    _moreButton.Content = "查看更多（还有 " + (_item.Files.Count - InitialVisibleCount) + " 个未显示）";
-                }
                 _subtitle.Text = _item.Name + " · 共 " + _item.FileCount + " 个文件，合计 " + _item.BytesText;
-                UpdateSelectionSummary();
             }
             finally
             {
                 _refreshing = false;
             }
+            UpdateSelectionSummary();
             UpdateButtons();
+        }
+
+        private static string GetDirectoryPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "(未知目录)";
+            try
+            {
+                string directory = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(directory)) return directory;
+            }
+            catch
+            {
+            }
+            return path;
+        }
+
+        private static bool? ComputeChecked(List<ScannedFile> files)
+        {
+            if (files == null || files.Count == 0) return false;
+            int selected = 0;
+            for (int i = 0; i < files.Count; i++)
+            {
+                if (files[i].IsSelected) selected++;
+            }
+            if (selected == 0) return false;
+            if (selected == files.Count) return true;
+            return null;
+        }
+
+        private void RebuildRows()
+        {
+            _rows.Clear();
+            int folderLimit = Math.Min(_visibleFolderLimit, _folders.Count);
+            for (int i = 0; i < folderLimit; i++)
+            {
+                FolderRow folder = _folders[i];
+                _rows.Add(folder);
+                if (!folder.IsExpanded) continue;
+                int fileLimit = folder.ShowAllFiles ? folder.Files.Count : Math.Min(20, folder.Files.Count);
+                for (int f = 0; f < fileLimit; f++) _rows.Add(folder.Files[f]);
+                if (fileLimit < folder.Files.Count)
+                {
+                    MoreRow more = new MoreRow();
+                    more.Folder = folder;
+                    more.Text = "显示全部（还有 " + (folder.Files.Count - fileLimit) + " 个文件）";
+                    _rows.Add(more);
+                }
+            }
+            _list.ItemsSource = null;
+            _list.ItemsSource = _rows;
+        }
+
+        private void OnShowAllFoldersClick(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            if (UseMoreMode())
+            {
+                ShowMoreFolders();
+                return;
+            }
+            _visibleFolderLimit = _folders.Count;
+            RefreshList();
+        }
+
+        // 文件数较多（UseMoreMode）时：“查看更多目录”不是一次显示全部目录，
+        // 而是第一次显示到前 15 个目录，之后每次再多显示 15 个目录。
+        // 和“展开更多”一样受单次 500 个文件的预算约束：本次新显示目录中的文件总数
+        // 不能超过 500；下一个目录放不下时停止（以完整目录为单位，向下取整，留到下一次）。
+        private void ShowMoreFolders()
+        {
+            int current = Math.Min(_visibleFolderLimit, _folders.Count);
+            if (current >= _folders.Count) return;
+            int target = current < FolderMoreBatch ? FolderMoreBatch : current + FolderMoreBatch;
+            if (target > _folders.Count) target = _folders.Count;
+            int limit = current;
+            int addedFiles = 0;
+            for (int i = current; i < target; i++)
+            {
+                int count = _folders[i].Files.Count;
+                if (addedFiles + count > MoreFileBudget) break;
+                addedFiles += count;
+                limit = i + 1;
+            }
+            if (limit == current)
+            {
+                // 下一个目录本身就超过单次 500 个文件的限制，不自动展开它。
+                AppDialogs.Info(this, "查看更多目录",
+                    "下一个目录包含 " + _folders[current].Files.Count +
+                    " 个文件，超过“查看更多”单次最多 500 个文件的限制，因此不会自动显示。\n\n" +
+                    "可以先点上方“展开更多”查看已显示的目录；该目录留到文件数较少时再显示。");
+                return;
+            }
+            _visibleFolderLimit = limit;
+            RefreshList();
+        }
+
+        private void OnMoreFilesClick(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            Button button = sender as Button;
+            MoreRow more = button == null ? null : button.DataContext as MoreRow;
+            if (more == null || more.Folder == null) return;
+            more.Folder.ShowAllFiles = true;
+            RebuildRows();
+        }
+
+        private void SyncFolderChecks()
+        {
+            for (int i = 0; i < _folders.Count; i++)
+            {
+                FolderRow folder = _folders[i];
+                bool? state = ComputeChecked(folder.Files);
+                if (folder.IsChecked != state) folder.IsChecked = state;
+            }
         }
 
         private void UpdateSelectionSummary()
@@ -313,12 +566,194 @@ namespace DiskCleaner.App
             if (_refreshing) return;
             UpdateSelectionSummary();
             UpdateButtons();
+            SyncFolderChecks();
+        }
+
+        private void OnExpandAllClick(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            SetAllExpanded(true);
+        }
+
+        private void OnCollapseAllClick(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            SetAllExpanded(false);
+        }
+
+        private void SetAllExpanded(bool expanded)
+        {
+            for (int i = 0; i < _folders.Count; i++)
+            {
+                _folders[i].IsExpanded = expanded;
+                if (expanded) _expandedDirectories.Add(_folders[i].DirectoryPath);
+                else _expandedDirectories.Remove(_folders[i].DirectoryPath);
+            }
+            RebuildRows();
+            UpdateExpandToggleText();
+        }
+
+        private bool AllFoldersExpanded()
+        {
+            if (_folders.Count == 0) return false;
+            for (int i = 0; i < _folders.Count; i++)
+            {
+                if (!_folders[i].IsExpanded) return false;
+            }
+            return true;
+        }
+
+        private int _expandedBudget;
+
+        private bool UseMoreMode()
+        {
+            return _item.FileCount > 500;
+        }
+
+        // 单次点击最多新增约 500 个文件对应的完整目录；按当前已展开的文件数重新计算，
+        // 折叠全部后计数自然归零，下一次“展开更多”重新从第一批开始。
+        private int NextBudget()
+        {
+            int used = 0;
+            for (int i = 0; i < _folders.Count; i++)
+            {
+                if (_folders[i].IsExpanded) used += _folders[i].Files.Count;
+            }
+            return used + 500;
+        }
+
+        private void UpdateExpandToggleText()
+        {
+            if (_expandToggleButton == null) return;
+            if (UseMoreMode())
+            {
+                _expandToggleButton.Content = "展开更多";
+                _expandToggleButton.ToolTip = "每次点击最多展开约 500 个文件所在的完整目录（以整个目录为单位取整，放不下的目录留到下一次）；折叠全部后重新从第一批开始";
+                if (_collapseMoreButton != null) _collapseMoreButton.Visibility = Visibility.Visible;
+                return;
+            }
+            _expandToggleButton.Content = AllFoldersExpanded() ? "折叠全部" : "展开全部";
+            _expandToggleButton.ToolTip = "展开全部 / 折叠全部（点击循环切换）";
+            if (_collapseMoreButton != null) _collapseMoreButton.Visibility = Visibility.Collapsed;
+        }
+
+        private void ExpandMore()
+        {
+            int budget = NextBudget();
+            int used = 0;
+            for (int i = 0; i < _folders.Count; i++)
+            {
+                if (_folders[i].IsExpanded) used += _folders[i].Files.Count;
+            }
+            int folderLimit = Math.Min(_visibleFolderLimit, _folders.Count);
+            int added = 0;
+            for (int i = 0; i < folderLimit && used < budget; i++)
+            {
+                FolderRow folder = _folders[i];
+                if (folder.IsExpanded) continue;
+                if (used + folder.Files.Count > budget)
+                {
+                    // 以完整目录为单位取整：放不下的目录留到下一次。
+                    // 如果它是本轮第一个可展开的目录（单个目录就超过 500 个文件），
+                    // 仍然单独展开它一次，避免“展开更多”永远卡住不动。
+                    if (added == 0)
+                    {
+                        folder.IsExpanded = true;
+                        _expandedDirectories.Add(folder.DirectoryPath);
+                        added++;
+                    }
+                    break;
+                }
+                folder.IsExpanded = true;
+                _expandedDirectories.Add(folder.DirectoryPath);
+                used += folder.Files.Count;
+                added++;
+            }
+            _expandedBudget = budget;
+            RebuildRows();
+            UpdateExpandToggleText();
+        }
+
+        private void OnExpandToggleClick(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            if (UseMoreMode())
+            {
+                ExpandMore();
+                return;
+            }
+            SetAllExpanded(!AllFoldersExpanded());
+        }
+
+        private void OnFolderHeaderClick(object sender, MouseButtonEventArgs e)
+        {
+            if (_busy) return;
+            if (IsWithin<CheckBox>(e.OriginalSource as DependencyObject)) return;
+            if (IsWithin<Button>(e.OriginalSource as DependencyObject)) return;
+            FrameworkElement element = sender as FrameworkElement;
+            FolderRow row = element == null ? null : element.DataContext as FolderRow;
+            if (row == null) return;
+            ToggleFolder(row);
+        }
+
+        private static bool IsWithin<T>(DependencyObject source) where T : DependencyObject
+        {
+            DependencyObject current = source;
+            while (current != null)
+            {
+                if (current is T) return true;
+                try
+                {
+                    current = VisualTreeHelper.GetParent(current);
+                }
+                catch
+                {
+                    break;
+                }
+            }
+            return false;
+        }
+
+        private void ToggleFolder(FolderRow row)
+        {
+            if (row == null) return;
+            row.IsExpanded = !row.IsExpanded;
+            if (row.IsExpanded) _expandedDirectories.Add(row.DirectoryPath);
+            else _expandedDirectories.Remove(row.DirectoryPath);
+            RebuildRows();
+            UpdateExpandToggleText();
+        }
+
+        private void OnFolderCheckClick(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            CheckBox box = sender as CheckBox;
+            FolderRow row = box == null ? null : box.DataContext as FolderRow;
+            if (row == null || row.Files.Count == 0) return;
+            bool selectAll = ComputeChecked(row.Files) != true;
+            _item.SetDirectorySelection(row.Files[0].Path, selectAll);
+            SyncFolderChecks();
+            UpdateSelectionSummary();
+            UpdateButtons();
+        }
+
+        private void OnOpenFolderClick(object sender, RoutedEventArgs e)
+        {
+            Button button = sender as Button;
+            FolderRow row = button == null ? null : button.DataContext as FolderRow;
+            if (row == null) return;
+            string error;
+            if (!ShellService.OpenLocation(row.DirectoryPath, out error) && !string.IsNullOrEmpty(error))
+            {
+                AppDialogs.Error(this, "无法打开文件夹", error);
+            }
         }
 
         private void OnSelectAllClick(object sender, RoutedEventArgs e)
         {
             if (_busy) return;
             _item.SetAllFilesSelected(true);
+            SyncFolderChecks();
             UpdateSelectionSummary();
             UpdateButtons();
         }
@@ -327,6 +762,7 @@ namespace DiskCleaner.App
         {
             if (_busy) return;
             _item.InvertFilesSelection();
+            SyncFolderChecks();
             UpdateSelectionSummary();
             UpdateButtons();
         }
@@ -335,15 +771,9 @@ namespace DiskCleaner.App
         {
             if (_busy) return;
             _item.SetAllFilesSelected(false);
+            SyncFolderChecks();
             UpdateSelectionSummary();
             UpdateButtons();
-        }
-
-        private void OnMoreClick(object sender, RoutedEventArgs e)
-        {
-            if (_busy) return;
-            _showAll = true;
-            RefreshList();
         }
 
         private void OnLocateFileClick(object sender, RoutedEventArgs e)
@@ -498,6 +928,70 @@ namespace DiskCleaner.App
         private static void ApplyTextForeground(object sender, RoutedEventArgs e)
         {
             Ui.UseResource(sender as FrameworkElement, TextBlock.ForegroundProperty, "TextBrush");
+        }
+
+        private sealed class FolderRow : INotifyPropertyChanged
+        {
+            private bool _isExpanded;
+            private bool? _isChecked;
+
+            public event PropertyChangedEventHandler PropertyChanged;
+
+            public string DirectoryPath { get; set; }
+            public List<ScannedFile> Files { get; set; }
+            public string SummaryText { get; set; }
+            public bool ShowAllFiles { get; set; }
+
+            public bool IsExpanded
+            {
+                get { return _isExpanded; }
+                set
+                {
+                    if (_isExpanded == value) return;
+                    _isExpanded = value;
+                    OnPropertyChanged("IsExpanded");
+                    OnPropertyChanged("ToggleGlyph");
+                }
+            }
+
+            public string ToggleGlyph { get { return _isExpanded ? "▾" : "▸"; } }
+
+            public bool? IsChecked
+            {
+                get { return _isChecked; }
+                set
+                {
+                    if (_isChecked == value) return;
+                    _isChecked = value;
+                    OnPropertyChanged("IsChecked");
+                }
+            }
+
+            private void OnPropertyChanged(string name)
+            {
+                PropertyChangedEventHandler handler = PropertyChanged;
+                if (handler != null) handler(this, new PropertyChangedEventArgs(name));
+            }
+        }
+
+        private sealed class RowTemplateSelector : DataTemplateSelector
+        {
+            public DataTemplate FolderTemplate { get; set; }
+            public DataTemplate FileTemplate { get; set; }
+            public DataTemplate MoreTemplate { get; set; }
+
+            public override DataTemplate SelectTemplate(object item, DependencyObject container)
+            {
+                if (item is FolderRow) return FolderTemplate;
+                if (item is MoreRow) return MoreTemplate;
+                return FileTemplate;
+            }
+        }
+
+        private sealed class MoreRow
+        {
+            public FolderRow Folder { get; set; }
+            public string Text { get; set; }
         }
     }
 }

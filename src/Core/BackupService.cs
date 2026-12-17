@@ -310,7 +310,7 @@ namespace DiskCleaner.Core
             }
             catch (Exception ex)
             {
-                error = ex.Message;
+                error = DirectDeleteHelper.IsInUseException(ex) ? DirectDeleteHelper.InUseMessage : ex.Message;
                 return false;
             }
         }

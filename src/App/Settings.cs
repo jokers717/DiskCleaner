@@ -2,12 +2,41 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security;
 using System.Text;
 using System.Windows.Media;
 using DiskCleaner.Core;
 
 namespace DiskCleaner.App
 {
+    public enum SettingsSaveErrorKind
+    {
+        None,
+        AccessDenied,
+        Other
+    }
+
+    public sealed class AppSettingsSnapshot
+    {
+        public bool AutoScanOnDriveChange { get; set; }
+        public int LargeMinMegabytes { get; set; }
+        public int DuplicateMinMegabytes { get; set; }
+        public bool IncludeStoreApps { get; set; }
+        public bool ShowSystemComponents { get; set; }
+        public bool ConfirmBeforeNormalUninstall { get; set; }
+        public SelectionPolicy DefaultSelectionMode { get; set; }
+        public string BackupDirectory { get; set; }
+        public int BackupRetentionDays { get; set; }
+        public string UpdateSource { get; set; }
+        public bool AutoCheckUpdates { get; set; }
+        public bool UpdateSourceMigrated { get; set; }
+        public AppTheme Theme { get; set; }
+        public string ThemeAccentColor { get; set; }
+        public string ThemeBackgroundColor { get; set; }
+        public string ThemeBackgroundImage { get; set; }
+        public DeleteStrategy DefaultDeleteStrategy { get; set; }
+    }
+
     public static class AppSettings
     {
         public static bool AutoScanOnDriveChange { get; set; }
@@ -21,6 +50,7 @@ namespace DiskCleaner.App
         public static int BackupRetentionDays { get; set; }
         public static string UpdateSource { get; set; }
         public static bool AutoCheckUpdates { get; set; }
+        public static bool UpdateSourceMigrated { get; set; }
         public static AppTheme Theme { get; set; }
         public static string ThemeAccentColor { get; set; }
         public static string ThemeBackgroundColor { get; set; }
@@ -46,6 +76,7 @@ namespace DiskCleaner.App
                 ExistedBeforeLoad = File.Exists(FilePath);
                 if (!ExistedBeforeLoad) return;
                 string[] lines = File.ReadAllLines(FilePath, Encoding.UTF8);
+                bool hasUpdateSourceMigrationFlag = false;
                 for (int i = 0; i < lines.Length; i++)
                 {
                     string line = lines[i].Trim();
@@ -102,6 +133,11 @@ namespace DiskCleaner.App
                         else if (string.Equals(key, "ShowSystemComponents", StringComparison.OrdinalIgnoreCase)) ShowSystemComponents = boolValue;
                         else if (string.Equals(key, "ConfirmBeforeNormalUninstall", StringComparison.OrdinalIgnoreCase)) ConfirmBeforeNormalUninstall = boolValue;
                         else if (string.Equals(key, "AutoCheckUpdates", StringComparison.OrdinalIgnoreCase)) AutoCheckUpdates = boolValue;
+                        else if (string.Equals(key, "UpdateSourceMigrated", StringComparison.OrdinalIgnoreCase))
+                        {
+                            UpdateSourceMigrated = boolValue;
+                            hasUpdateSourceMigrationFlag = true;
+                        }
                     }
                     else if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out intValue))
                     {
@@ -110,7 +146,23 @@ namespace DiskCleaner.App
                         else if (string.Equals(key, "BackupRetentionDays", StringComparison.OrdinalIgnoreCase)) BackupRetentionDays = intValue;
                     }
                 }
+                bool migrateUpdateSource = !hasUpdateSourceMigrationFlag || !UpdateSourceMigrated;
+                if (migrateUpdateSource)
+                {
+                    UpdateSource = (UpdateSource ?? string.Empty).Trim();
+                    if (UpdateSource.Length == 0 ||
+                        string.Equals(UpdateSource, QuarkShareClient.DefaultShareUrl, StringComparison.OrdinalIgnoreCase))
+                    {
+                        UpdateSource = UpdateSourceCatalog.DefaultGitHubRepositoryUrl;
+                    }
+                    UpdateSourceMigrated = true;
+                }
                 Normalize();
+                if (migrateUpdateSource)
+                {
+                    string saveError;
+                    Save(out saveError);
+                }
             }
             catch
             {
@@ -120,7 +172,14 @@ namespace DiskCleaner.App
 
         public static bool Save(out string error)
         {
+            SettingsSaveErrorKind kind;
+            return Save(out error, out kind);
+        }
+
+        public static bool Save(out string error, out SettingsSaveErrorKind kind)
+        {
             error = null;
+            kind = SettingsSaveErrorKind.None;
             try
             {
                 Normalize();
@@ -138,6 +197,7 @@ namespace DiskCleaner.App
                 builder.AppendLine("BackupDirectory=" + (BackupDirectory ?? string.Empty));
                 builder.AppendLine("BackupRetentionDays=" + BackupRetentionDays.ToString(CultureInfo.InvariantCulture));
                 builder.AppendLine("UpdateSource=" + (UpdateSource ?? string.Empty));
+                builder.AppendLine("UpdateSourceMigrated=" + UpdateSourceMigrated.ToString());
                 builder.AppendLine("AutoCheckUpdates=" + AutoCheckUpdates.ToString());
                 builder.AppendLine("Theme=" + Theme.ToString());
                 builder.AppendLine("ThemeAccentColor=" + (ThemeAccentColor ?? string.Empty));
@@ -150,9 +210,67 @@ namespace DiskCleaner.App
             }
             catch (Exception ex)
             {
-                error = ex.Message;
+                error = string.IsNullOrEmpty(ex.Message) ? ex.GetType().Name : ex.Message;
+                kind = IsAccessDenied(ex) ? SettingsSaveErrorKind.AccessDenied : SettingsSaveErrorKind.Other;
                 return false;
             }
+        }
+
+        private static bool IsAccessDenied(Exception exception)
+        {
+            for (Exception current = exception; current != null; current = current.InnerException)
+            {
+                if (current is UnauthorizedAccessException || current is SecurityException) return true;
+                if (current is IOException && (current.HResult & 0xFFFF) == 5) return true;
+                if (current.HResult == unchecked((int)0x80070005)) return true;
+            }
+            return false;
+        }
+
+        public static AppSettingsSnapshot CaptureSnapshot()
+        {
+            return new AppSettingsSnapshot
+            {
+                AutoScanOnDriveChange = AutoScanOnDriveChange,
+                LargeMinMegabytes = LargeMinMegabytes,
+                DuplicateMinMegabytes = DuplicateMinMegabytes,
+                IncludeStoreApps = IncludeStoreApps,
+                ShowSystemComponents = ShowSystemComponents,
+                ConfirmBeforeNormalUninstall = ConfirmBeforeNormalUninstall,
+                DefaultSelectionMode = DefaultSelectionMode,
+                BackupDirectory = BackupDirectory,
+                BackupRetentionDays = BackupRetentionDays,
+                UpdateSource = UpdateSource,
+                AutoCheckUpdates = AutoCheckUpdates,
+                UpdateSourceMigrated = UpdateSourceMigrated,
+                Theme = Theme,
+                ThemeAccentColor = ThemeAccentColor,
+                ThemeBackgroundColor = ThemeBackgroundColor,
+                ThemeBackgroundImage = ThemeBackgroundImage,
+                DefaultDeleteStrategy = DefaultDeleteStrategy
+            };
+        }
+
+        public static void ApplySnapshot(AppSettingsSnapshot snapshot)
+        {
+            if (snapshot == null) return;
+            AutoScanOnDriveChange = snapshot.AutoScanOnDriveChange;
+            LargeMinMegabytes = snapshot.LargeMinMegabytes;
+            DuplicateMinMegabytes = snapshot.DuplicateMinMegabytes;
+            IncludeStoreApps = snapshot.IncludeStoreApps;
+            ShowSystemComponents = snapshot.ShowSystemComponents;
+            ConfirmBeforeNormalUninstall = snapshot.ConfirmBeforeNormalUninstall;
+            DefaultSelectionMode = snapshot.DefaultSelectionMode;
+            BackupDirectory = snapshot.BackupDirectory;
+            BackupRetentionDays = snapshot.BackupRetentionDays;
+            UpdateSource = snapshot.UpdateSource;
+            AutoCheckUpdates = snapshot.AutoCheckUpdates;
+            UpdateSourceMigrated = snapshot.UpdateSourceMigrated;
+            Theme = snapshot.Theme;
+            ThemeAccentColor = snapshot.ThemeAccentColor;
+            ThemeBackgroundColor = snapshot.ThemeBackgroundColor;
+            ThemeBackgroundImage = snapshot.ThemeBackgroundImage;
+            DefaultDeleteStrategy = snapshot.DefaultDeleteStrategy;
         }
 
         public static void ResetDefaults()
@@ -160,8 +278,6 @@ namespace DiskCleaner.App
             string lastRunVersion = LastRunVersion;
             SetDefaults();
             LastRunVersion = lastRunVersion;
-            string error;
-            Save(out error);
         }
 
         private static void SetDefaults()
@@ -175,8 +291,9 @@ namespace DiskCleaner.App
             DefaultSelectionMode = SelectionPolicy.Recommended;
             BackupDirectory = BackupService.GetDefaultRoot();
             BackupRetentionDays = BackupService.DefaultRetentionDays;
-            UpdateSource = QuarkShareClient.DefaultShareUrl;
+            UpdateSource = UpdateSourceCatalog.DefaultGitHubRepositoryUrl;
             AutoCheckUpdates = true;
+            UpdateSourceMigrated = true;
             Theme = AppTheme.Black;
             ThemeAccentColor = "#4D9EFF";
             ThemeBackgroundColor = "#0E1218";
@@ -219,7 +336,7 @@ namespace DiskCleaner.App
             ThemeBackgroundImage = (ThemeBackgroundImage ?? string.Empty).Trim();
             if (BackupRetentionDays < 1) BackupRetentionDays = BackupService.DefaultRetentionDays;
             UpdateSource = (UpdateSource ?? string.Empty).Trim();
-            if (UpdateSource.Length == 0) UpdateSource = QuarkShareClient.DefaultShareUrl;
+            if (UpdateSource.Length == 0) UpdateSource = UpdateSourceCatalog.DefaultGitHubRepositoryUrl;
             LastRunVersion = (LastRunVersion ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(BackupDirectory) || string.IsNullOrEmpty(BackupDirectory.Trim()))
             {

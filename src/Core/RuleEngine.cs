@@ -93,8 +93,8 @@ namespace DiskCleaner.Core
 
             List<CleanupTarget> thumbnail = new List<CleanupTarget>();
             AddTargetIfExists(thumbnail, Path.Combine(_paths.LocalAppData, "Microsoft", "Windows", "Explorer"),
-                new string[] { "thumbcache_*.db" }, false, 0);
-            AddRuleIfTargets(rules, "thumbnail", "缩略图缓存", "清理资源管理器缩略图缓存 thumbcache_*.db，被占用的文件会自动跳过。",
+                new string[] { "thumbcache_*.db" }, false, 0, null, true);
+            AddRuleIfTargets(rules, "thumbnail", "缩略图缓存", "清理资源管理器缩略图缓存 thumbcache_*.db（会自动重建），被占用的文件会自动跳过。",
                 "系统", "\uE91B", "#FFB454", RiskLevel.Safe, DeleteMode.Permanent, false, null, thumbnail);
 
             List<CleanupTarget> inet = new List<CleanupTarget>();
@@ -161,6 +161,7 @@ namespace DiskCleaner.Core
             for (int i = 0; i < all.Count; i++)
             {
                 CleanupRule rule = all[i];
+                if (rule.Id == "wechat_safe" || rule.Id == "wechat_media" || rule.Id == "qq_safe" || rule.Id == "qq_media") continue;
                 if (rule.Kind == RuleKind.RecycleBin) continue;
                 if (rule.Kind == RuleKind.System)
                 {
@@ -178,7 +179,10 @@ namespace DiskCleaner.Core
                 if (targets.Count == 0) continue;
                 results.Add(rule.CloneWithTargets(targets));
             }
-            results.AddRange(_appJunkProvider.BuildRulesForDrive(letter));
+            if (letter == 'C') results.AddRange(_appJunkProvider.BuildRulesForDrive(letter));
+            else results.AddRange(_appJunkProvider.BuildPerAppRulesForDrive(letter));
+            // 疑似卸载残留：只对 C 盘 AppData 做保守推断，默认不勾选，提醒复核。
+            if (letter == 'C') results.AddRange(new OrphanResidueRuleProvider(_paths).BuildForDrive(letter));
             return results;
         }
 

@@ -354,7 +354,7 @@ namespace DiskCleaner.Core
             return client;
         }
 
-        private static void EnsureTls12()
+        internal static void EnsureTls12()
         {
             try
             {

@@ -24,7 +24,6 @@ namespace DiskCleaner.App
         private readonly List<RadioButton> _deleteRadios = new List<RadioButton>();
         private readonly TextBlock _backupPathText = Ui.Text("", 12.5, "TextBrush", true);
         private readonly TextBox _retentionBox = new TextBox();
-        private readonly TextBlock _saveStatus = Ui.Text("", 12, "GreenBrush", false);
         private readonly TextBlock _updateStatus = Ui.Text("", 12, "MutedBrush", false);
         private readonly CheckBox _autoCheckUpdates = new CheckBox();
         private readonly List<RadioButton> _themeRadios = new List<RadioButton>();
@@ -37,14 +36,32 @@ namespace DiskCleaner.App
         private bool _appearanceLoading;
         private Button _checkUpdateButton;
         private bool _updateBusy;
+        private readonly List<RadioButton> _updateSourceRadios = new List<RadioButton>();
+        private bool _updateSourceLoading;
+        private AppSettingsSnapshot _savedBaseline;
+        private readonly List<string> _pendingBackgroundImageDeletes = new List<string>();
+        private bool _restartRequested;
 
         public SettingsPage(AppServices services)
         {
             _services = services;
             StackPanel page = new StackPanel();
             page.Margin = new Thickness(28, 24, 28, 28);
-            page.Children.Add(Ui.PageHeader("设置",
-                "调整清理勾选、备份、扫描和权限相关选项。设置保存在当前用户目录，下次启动继续生效。"));
+            Grid header = new Grid();
+            header.Margin = new Thickness(0, 0, 0, 18);
+            header.ColumnDefinitions.Add(Ui.Column(new GridLength(1, GridUnitType.Star)));
+            header.ColumnDefinitions.Add(Ui.Column(GridLength.Auto));
+            StackPanel headerText = Ui.PageHeader("设置",
+                "调整清理勾选、备份、扫描和权限相关选项。设置保存在当前用户目录，离开设置页面时自动保存。");
+            headerText.Margin = new Thickness(0);
+            header.Children.Add(headerText);
+            Button reset = Ui.Button("恢复默认设置", "SecondaryButton", OnResetClick);
+            reset.VerticalAlignment = VerticalAlignment.Top;
+            reset.Margin = new Thickness(16, 2, 0, 0);
+            AutomationProperties.SetAutomationId(reset, "ResetSettingsButton");
+            Grid.SetColumn(reset, 1);
+            header.Children.Add(reset);
+            page.Children.Add(header);
 
             page.Children.Add(BuildAppearanceCard());
             page.Children.Add(BuildAdminCard());
@@ -55,21 +72,8 @@ namespace DiskCleaner.App
             page.Children.Add(BuildUpdateCard());
             page.Children.Add(BuildAboutCard());
 
-            StackPanel buttons = new StackPanel();
-            buttons.Orientation = Orientation.Horizontal;
-            buttons.Margin = new Thickness(0, 2, 0, 0);
-            Button save = Ui.Button("保存设置", "PrimaryButton", OnSaveClick);
-            save.MinWidth = 110;
-            buttons.Children.Add(save);
-            Button reset = Ui.Button("恢复默认", "SecondaryButton", OnResetClick);
-            reset.Margin = new Thickness(8, 0, 0, 0);
-            buttons.Children.Add(reset);
-            _saveStatus.Margin = new Thickness(14, 0, 0, 0);
-            _saveStatus.VerticalAlignment = VerticalAlignment.Center;
-            buttons.Children.Add(_saveStatus);
-            page.Children.Add(buttons);
-
             LoadControlsFromSettings();
+            _savedBaseline = AppSettings.CaptureSnapshot();
             Content = Ui.Scroll(page);
         }
 
@@ -294,11 +298,7 @@ namespace DiskCleaner.App
                 }
                 string oldPath = AppSettings.ThemeBackgroundImage;
                 AppSettings.ThemeBackgroundImage = storedPath;
-                if (!string.IsNullOrEmpty(oldPath)
-                    && !string.Equals(oldPath, storedPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    ThemeManager.DeleteBackgroundImageIfOwned(oldPath);
-                }
+                ScheduleBackgroundImageDelete(oldPath);
                 ApplyAndSaveAppearance();
             }
         }
@@ -313,7 +313,7 @@ namespace DiskCleaner.App
             }
             string oldPath = AppSettings.ThemeBackgroundImage;
             AppSettings.ThemeBackgroundImage = string.Empty;
-            ThemeManager.DeleteBackgroundImageIfOwned(oldPath);
+            ScheduleBackgroundImageDelete(oldPath);
             ApplyAndSaveAppearance();
         }
 
@@ -321,16 +321,116 @@ namespace DiskCleaner.App
         {
             ThemeManager.Apply();
             string error;
-            if (!AppSettings.Save(out error))
+            SettingsSaveErrorKind kind;
+            if (!AppSettings.Save(out error, out kind))
             {
                 Ui.UseResource(_themeStatus, TextBlock.ForegroundProperty, "RedBrush");
                 _themeStatus.Text = "主题已应用，但保存设置失败：" + (error ?? "未知错误");
                 UpdateAppearanceDisplay();
+                HandleSettingsSaveFailure(error, kind == SettingsSaveErrorKind.AccessDenied);
                 return;
             }
+            OnSettingsSaved();
             Ui.UseResource(_themeStatus, TextBlock.ForegroundProperty, "GreenBrush");
             _themeStatus.Text = "主题已应用并保存。";
             UpdateAppearanceDisplay();
+        }
+
+        private void ScheduleBackgroundImageDelete(string oldPath)
+        {
+            if (string.IsNullOrWhiteSpace(oldPath)) return;
+            if (string.Equals(oldPath, AppSettings.ThemeBackgroundImage, StringComparison.OrdinalIgnoreCase)) return;
+            for (int i = 0; i < _pendingBackgroundImageDeletes.Count; i++)
+            {
+                if (string.Equals(_pendingBackgroundImageDeletes[i], oldPath, StringComparison.OrdinalIgnoreCase)) return;
+            }
+            _pendingBackgroundImageDeletes.Add(oldPath);
+        }
+
+        private void FlushPendingBackgroundImageDeletes()
+        {
+            for (int i = 0; i < _pendingBackgroundImageDeletes.Count; i++)
+            {
+                ThemeManager.DeleteBackgroundImageIfOwned(_pendingBackgroundImageDeletes[i]);
+            }
+            _pendingBackgroundImageDeletes.Clear();
+        }
+
+        private void OnSettingsSaved()
+        {
+            FlushPendingBackgroundImageDeletes();
+            _savedBaseline = AppSettings.CaptureSnapshot();
+        }
+
+        private static bool SameBackupRoot(string left, string right)
+        {
+            string a = (left ?? string.Empty).TrimEnd('\\', '/');
+            string b = (right ?? string.Empty).TrimEnd('\\', '/');
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void RevertUnsavedChanges()
+        {
+            if (_savedBaseline == null) return;
+            string failedBackgroundImage = AppSettings.ThemeBackgroundImage;
+            string baselineBackup = _savedBaseline.BackupDirectory;
+            if (!SameBackupRoot(_services.Backup.Root, baselineBackup))
+            {
+                string migrateError;
+                string normalized;
+                if (_services.Backup.ChangeRoot(baselineBackup, out migrateError, out normalized))
+                {
+                    AppSettings.BackupDirectory = normalized;
+                }
+                else
+                {
+                    AppDialogs.Error(Window.GetWindow(this), "无法恢复备份目录",
+                        (migrateError ?? "迁移备份目录失败。") + "\n\n其余未保存的设置会恢复为上次保存的值；备份目录仍保持当前状态。");
+                    _savedBaseline.BackupDirectory = _services.Backup.Root;
+                }
+            }
+            AppSettings.ApplySnapshot(_savedBaseline);
+            AppSettings.BackupDirectory = _services.Backup.Root;
+            _pendingBackgroundImageDeletes.Clear();
+            if (!string.IsNullOrEmpty(failedBackgroundImage)
+                && !string.Equals(failedBackgroundImage, AppSettings.ThemeBackgroundImage, StringComparison.OrdinalIgnoreCase))
+            {
+                ThemeManager.DeleteBackgroundImageIfOwned(failedBackgroundImage);
+            }
+            LoadControlsFromSettings();
+            ThemeManager.Apply();
+            UpdateAppearanceDisplay();
+            Ui.UseResource(_themeStatus, TextBlock.ForegroundProperty, "MutedBrush");
+            _themeStatus.Text = "已恢复为上次保存的设置。";
+        }
+
+        private bool HandleSettingsSaveFailure(string error, bool permissionDenied)
+        {
+            Window owner = Window.GetWindow(this);
+            SettingsSaveFailureChoice choice = AppDialogs.ShowSettingsSaveFailure(owner, error ?? "未知错误", permissionDenied);
+            if (choice == SettingsSaveFailureChoice.RestartAsAdmin)
+            {
+                string restartError;
+                if (AdminUtil.RestartElevated(out restartError))
+                {
+                    _restartRequested = true;
+                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Normal, new Action(delegate
+                    {
+                        Application.Current.Shutdown();
+                    }));
+                }
+                else
+                {
+                    AppDialogs.Error(owner, "提权失败", restartError ?? "无法启动管理员实例。");
+                }
+                return false;
+            }
+            if (choice == SettingsSaveFailureChoice.RevertUnsaved)
+            {
+                RevertUnsavedChanges();
+                return true;
+            }
+            return false;
         }
 
         private void UpdateAppearanceDisplay()
@@ -391,6 +491,10 @@ namespace DiskCleaner.App
             pathButtons.Margin = new Thickness(0, 0, 0, 12);
             Button changeBackup = Ui.Button("更改备份目录", "SecondaryButton", OnChangeBackupClick);
             pathButtons.Children.Add(changeBackup);
+            Button resetBackup = Ui.Button("恢复默认备份位置", "SecondaryButton", OnResetBackupClick);
+            resetBackup.Margin = new Thickness(8, 0, 0, 0);
+            resetBackup.ToolTip = "恢复为软件安装目录下的 Backup 文件夹，并把现有备份迁移过去";
+            pathButtons.Children.Add(resetBackup);
             Button openBackup = Ui.Button("打开备份目录", "SecondaryButton", OnOpenBackupClick);
             openBackup.Margin = new Thickness(8, 0, 0, 0);
             pathButtons.Children.Add(openBackup);
@@ -408,7 +512,7 @@ namespace DiskCleaner.App
             _retentionBox.Margin = new Thickness(10, 0, 0, 0);
             _retentionBox.VerticalContentAlignment = VerticalAlignment.Center;
             retentionRow.Children.Add(_retentionBox);
-            TextBlock retentionHint = Ui.Text(" 超过保留时间的备份批次会在程序启动或保存设置时清理。", 11.5, "MutedBrush", false);
+            TextBlock retentionHint = Ui.Text(" 超过保留时间的备份批次会在程序启动或离开设置页自动保存时清理。", 11.5, "MutedBrush", false);
             retentionHint.VerticalAlignment = VerticalAlignment.Center;
             retentionRow.Children.Add(retentionHint);
             panel.Children.Add(retentionRow);
@@ -482,7 +586,7 @@ namespace DiskCleaner.App
                 AppInfo.Description + "\n\n" +
                 "安全说明：只清理已列出的垃圾位置；不会跟随链接或处理云端占位文件；个人文档、桌面、图片、视频等受保护；" +
                 "需确认项目和系统级操作默认不勾选；删除方式可选直接删除或备份后删除（默认直接删除，可在设置中修改）。\n\n" +
-                "备份目录：" + _services.Backup.Root,
+                "备份目录：" + _services.Backup.Root + "\n\n作者：怪怪咖",
                 12, "MutedBrush", false);
             text.LineHeight = 20;
             panel.Children.Add(text);
@@ -494,29 +598,24 @@ namespace DiskCleaner.App
         {
             StackPanel panel = new StackPanel();
             panel.Children.Add(Ui.SectionHeader("版本与更新",
-                "当前版本：" + AppInfo.VersionLabel + "。"));
-            string url = EffectiveUpdateSource();
-            panel.Children.Add(Ui.Text("更新分享页", 12.5, "MutedBrush", false));
-            TextBlock link = Ui.Text(url, 12.5, "TextBrush", true);
-            link.Margin = new Thickness(0, 5, 0, 0);
-            link.TextWrapping = TextWrapping.Wrap;
-            panel.Children.Add(link);
+                "当前版本：" + AppInfo.VersionLabel + "。启动时会自动检查 GitHub 和夸克网盘两个更新源。"));
+            List<UpdateSourceDefinition> sources = UpdateUi.GetFixedUpdateSources();
 
-            StackPanel sourceActions = new StackPanel();
-            sourceActions.Orientation = Orientation.Horizontal;
-            sourceActions.Margin = new Thickness(0, 8, 0, 12);
-            Button copyCurrent = Ui.Button("复制分享链接", "SecondaryButton", delegate { CopyUpdateLink(EffectiveUpdateSource()); });
-            copyCurrent.MinWidth = 104;
-            AutomationProperties.SetAutomationId(copyCurrent, "CopyCurrentUpdateSource");
-            sourceActions.Children.Add(copyCurrent);
-            Button openCurrent = Ui.Button("打开分享页", "SecondaryButton", delegate { OpenUpdateLink(EffectiveUpdateSource()); });
-            openCurrent.Margin = new Thickness(8, 0, 0, 0);
-            openCurrent.MinWidth = 104;
-            AutomationProperties.SetAutomationId(openCurrent, "OpenCurrentUpdateSource");
-            sourceActions.Children.Add(openCurrent);
-            panel.Children.Add(sourceActions);
+            panel.Children.Add(Ui.Text("默认更新源（两个链接都会检查）", 12.5, "MutedBrush", false));
+            WrapPanel defaultRow = new WrapPanel();
+            defaultRow.Margin = new Thickness(0, 7, 0, 10);
+            for (int i = 0; i < sources.Count; i++)
+            {
+                AddUpdateSourcePill(defaultRow, sources[i]);
+            }
+            panel.Children.Add(defaultRow);
 
-            _autoCheckUpdates.Content = "启动时自动检查更新";
+            for (int i = 0; i < sources.Count; i++)
+            {
+                panel.Children.Add(BuildUpdateSourceRow(sources[i], i));
+            }
+
+            _autoCheckUpdates.Content = "启动时自动检查 GitHub 和夸克网盘更新";
             _autoCheckUpdates.Margin = new Thickness(0, 0, 0, 8);
             panel.Children.Add(_autoCheckUpdates);
 
@@ -535,15 +634,88 @@ namespace DiskCleaner.App
             releaseNotes.Margin = new Thickness(0, 8, 0, 0);
             AutomationProperties.SetAutomationId(releaseNotes, "OpenReleaseNotesButton");
             panel.Children.Add(releaseNotes);
-            TextBlock note = Ui.Text(
-                "如果本机安装了夸克或夸克网盘，会优先打开客户端获取更新；未检测到客户端时才会使用默认浏览器。",
-                11.5, "MutedBrush", false);
+            string noteText = "两个更新源都会在启动和手动检查时同时检测；版本相同时使用默认更新源，另一个源版本更高时优先使用新版本。"
+                + "GitHub 通常可在程序内下载更新；夸克网盘未登录时可能需要打开分享页手动下载。修改默认源后离开设置页时会自动保存。";
+            TextBlock note = Ui.Text(noteText, 11.5, "MutedBrush", false);
             note.Margin = new Thickness(0, 10, 0, 0);
             note.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(note);
             Border card = Ui.Card(panel, 18);
             card.Margin = new Thickness(0, 0, 0, 14);
             return card;
+        }
+
+        private FrameworkElement BuildUpdateSourceRow(UpdateSourceDefinition source, int index)
+        {
+            StackPanel panel = new StackPanel();
+            panel.Margin = new Thickness(0, index == 0 ? 0 : 10, 0, 0);
+            string sourceName = string.IsNullOrEmpty(source.Name) ? source.TypeLabel : source.Name;
+            panel.Children.Add(Ui.Text(sourceName, 12.5, "TextBrush", true));
+            string url = source.Url ?? string.Empty;
+            TextBlock link = Ui.Text(url, 12, "MutedBrush", false);
+            link.Margin = new Thickness(0, 4, 0, 0);
+            link.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(link);
+
+            StackPanel actions = new StackPanel();
+            actions.Orientation = Orientation.Horizontal;
+            actions.Margin = new Thickness(0, 6, 0, 0);
+            string capturedUrl = url;
+            string capturedName = sourceName;
+            Button copy = Ui.Button("复制链接", "SecondaryButton", delegate { CopyUpdateLink(capturedUrl, capturedName); });
+            copy.MinWidth = 88;
+            AutomationProperties.SetAutomationId(copy, "CopyUpdateSource_" + (source.Id ?? source.Type));
+            actions.Children.Add(copy);
+            Button open = Ui.Button("打开链接", "SecondaryButton", delegate { OpenUpdateLink(capturedUrl, capturedName); });
+            open.Margin = new Thickness(8, 0, 0, 0);
+            open.MinWidth = 88;
+            AutomationProperties.SetAutomationId(open, "OpenUpdateSource_" + (source.Id ?? source.Type));
+            actions.Children.Add(open);
+            panel.Children.Add(actions);
+            return panel;
+        }
+
+        private void AddUpdateSourcePill(WrapPanel panel, UpdateSourceDefinition source)
+        {
+            RadioButton radio = new RadioButton();
+            Style style = Ui.Style("PillRadio");
+            if (style != null) radio.Style = style;
+            radio.GroupName = "settingsDefaultUpdateSource";
+            radio.Content = string.IsNullOrEmpty(source.Name) ? source.TypeLabel : source.Name;
+            radio.Tag = source.Id;
+            AutomationProperties.SetAutomationId(radio, "DefaultUpdateSource_" + (source.Id ?? source.Type));
+            radio.Checked += OnDefaultUpdateSourceChanged;
+            panel.Children.Add(radio);
+            _updateSourceRadios.Add(radio);
+        }
+
+        private void OnDefaultUpdateSourceChanged(object sender, RoutedEventArgs e)
+        {
+            if (_updateSourceLoading) return;
+            RadioButton radio = sender as RadioButton;
+            if (radio == null) return;
+            Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "MutedBrush");
+            _updateStatus.Text = "已选择“" + Convert.ToString(radio.Content) + "”作为默认更新源，离开设置页时自动保存。";
+        }
+
+        private void LoadUpdateSourceSelection()
+        {
+            _updateSourceLoading = true;
+            try
+            {
+                List<UpdateSourceDefinition> sources = UpdateUi.GetFixedUpdateSources();
+                UpdateSourceDefinition selected = UpdateUi.MatchFixedSource(sources, AppSettings.UpdateSource);
+                for (int i = 0; i < _updateSourceRadios.Count; i++)
+                {
+                    string id = Convert.ToString(_updateSourceRadios[i].Tag);
+                    _updateSourceRadios[i].IsChecked = selected != null
+                        && string.Equals(id, selected.Id, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            finally
+            {
+                _updateSourceLoading = false;
+            }
         }
 
         private void AddSizePill(WrapPanel panel, List<RadioButton> list, string groupName, int value, string label)
@@ -614,6 +786,7 @@ namespace DiskCleaner.App
                 _backupPathText.Text = AppSettings.BackupDirectory;
                 _retentionBox.Text = AppSettings.BackupRetentionDays.ToString(CultureInfo.InvariantCulture);
                 _autoCheckUpdates.IsChecked = AppSettings.AutoCheckUpdates;
+                LoadUpdateSourceSelection();
                 UpdateAppearanceDisplay();
             }
             finally
@@ -645,6 +818,13 @@ namespace DiskCleaner.App
                 if (_deleteRadios[i].IsChecked == true) AppSettings.DefaultDeleteStrategy = (DeleteStrategy)_deleteRadios[i].Tag;
             }
             AppSettings.BackupDirectory = _services.Backup.Root;
+            for (int i = 0; i < _updateSourceRadios.Count; i++)
+            {
+                if (_updateSourceRadios[i].IsChecked == true)
+                {
+                    AppSettings.UpdateSource = Convert.ToString(_updateSourceRadios[i].Tag);
+                }
+            }
             AppSettings.AutoCheckUpdates = _autoCheckUpdates.IsChecked == true;
         }
 
@@ -664,24 +844,35 @@ namespace DiskCleaner.App
             _updateBusy = true;
             SetUpdateControls(false);
             Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "MutedBrush");
-            _updateStatus.Text = "正在检查更新…";
+            _updateStatus.Text = "正在同时检查 GitHub 和夸克网盘更新…";
             try
             {
-                string source = EffectiveUpdateSource();
-                UpdateCheckResult result = await Task.Run(() => UpdateUi.Check(source));
-                UpdatePackageInfo info = result.Package;
-                if (!info.IsNewer)
+                UpdateCheckSummary summary = await Task.Run(() => UpdateUi.CheckAll());
+                UpdateCheckResult selected = summary.Selected;
+                if (selected != null && selected.Package != null && selected.Package.IsNewer)
                 {
+                    UpdatePackageInfo info = selected.Package;
                     Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "GreenBrush");
-                    _updateStatus.Text = "当前已是最新版本（" + AppInfo.VersionLabel + "）。";
+                    _updateStatus.Text = "发现新版本 v" + info.VersionText + "（来自" + UpdateSourceDisplayName(selected)
+                        + "），正在打开更新窗口…";
+                    UpdateWindow window = new UpdateWindow(Window.GetWindow(this), selected);
+                    window.ShowDialog();
+                    Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "MutedBrush");
+                    _updateStatus.Text = "更新窗口已关闭。";
                     return;
                 }
-                Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "GreenBrush");
-                _updateStatus.Text = "发现新版本 v" + info.VersionText + "，正在打开更新窗口…";
-                UpdateWindow window = new UpdateWindow(Window.GetWindow(this), result);
-                window.ShowDialog();
-                Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "MutedBrush");
-                _updateStatus.Text = "更新窗口已关闭。";
+                string details = DescribeUpdateChecks(summary);
+                if (!summary.AnySucceeded)
+                {
+                    Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "RedBrush");
+                    _updateStatus.Text = "检查更新失败：" + details;
+                    AppDialogs.Error(Window.GetWindow(this), "检查更新失败",
+                        string.IsNullOrEmpty(details) ? "没有可用的更新源。" : details);
+                    return;
+                }
+                Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty,
+                    summary.Errors.Count > 0 ? "YellowBrush" : "GreenBrush");
+                _updateStatus.Text = "当前已是最新版本（" + AppInfo.VersionLabel + "）。" + details;
             }
             catch (Exception ex)
             {
@@ -696,28 +887,53 @@ namespace DiskCleaner.App
             }
         }
 
-        private void CopyUpdateLink(string url)
+        private static string UpdateSourceDisplayName(UpdateCheckResult result)
+        {
+            if (result == null) return "更新源";
+            if (result.Source != null && !string.IsNullOrEmpty(result.Source.Name)) return result.Source.Name;
+            if (result.Package != null && !string.IsNullOrEmpty(result.Package.SourceName)) return result.Package.SourceName;
+            if (result.Package != null && !string.IsNullOrEmpty(result.Package.SourceType)) return result.Package.SourceType;
+            return "更新源";
+        }
+
+        private static string DescribeUpdateChecks(UpdateCheckSummary summary)
+        {
+            List<string> parts = new List<string>();
+            if (summary != null)
+            {
+                if (summary.Results != null)
+                {
+                    for (int i = 0; i < summary.Results.Count; i++)
+                    {
+                        UpdateCheckResult result = summary.Results[i];
+                        if (result == null || result.Package == null) continue;
+                        string version = string.IsNullOrEmpty(result.Package.VersionText)
+                            ? "未知版本"
+                            : "v" + result.Package.VersionText;
+                        parts.Add(UpdateSourceDisplayName(result) + "：" + version);
+                    }
+                }
+                if (summary.Errors != null) parts.AddRange(summary.Errors);
+            }
+            return parts.Count == 0 ? "没有可用的更新源。" : " " + string.Join("；", parts.ToArray());
+        }
+
+        private void CopyUpdateLink(string url, string sourceName)
         {
             try
             {
                 Clipboard.SetText(url ?? string.Empty);
                 Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "GreenBrush");
-                _updateStatus.Text = "链接已复制，可以粘贴到浏览器或夸克网盘。";
+                _updateStatus.Text = (sourceName ?? "更新") + "链接已复制，可以粘贴到浏览器或夸克网盘。";
             }
             catch (Exception ex)
             {
                 Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "RedBrush");
-                _updateStatus.Text = "复制链接失败：" + ex.Message;
+                _updateStatus.Text = "复制更新链接失败：" + ex.Message;
             }
         }
 
-        private string EffectiveUpdateSource()
-        {
-            string value = (AppSettings.UpdateSource ?? string.Empty).Trim();
-            return value.Length == 0 ? QuarkShareClient.DefaultShareUrl : value;
-        }
-
-        private void OpenUpdateLink(string url)
+        private void OpenUpdateLink(string url, string sourceName)
         {
             bool usedClient;
             string clientName;
@@ -725,50 +941,85 @@ namespace DiskCleaner.App
             if (!QuarkClientService.OpenUpdateLink(url, out usedClient, out clientName, out error))
             {
                 Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "RedBrush");
-                _updateStatus.Text = "打开更新分享页失败：" + (error ?? "未找到可用的浏览器或夸克客户端。");
+                _updateStatus.Text = "打开" + (sourceName ?? "更新") + "链接失败：" + (error ?? "未找到可用的浏览器或夸克客户端。");
             }
             else if (usedClient)
             {
                 Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "MutedBrush");
-                _updateStatus.Text = "已在" + (clientName ?? "夸克") + "中打开更新分享页。";
+                _updateStatus.Text = "已在" + (clientName ?? "夸克") + "中打开" + (sourceName ?? "更新") + "链接。";
             }
             else
             {
                 Ui.UseResource(_updateStatus, TextBlock.ForegroundProperty, "MutedBrush");
-                _updateStatus.Text = "已在默认浏览器中打开更新分享页。";
+                _updateStatus.Text = "已在默认浏览器中打开" + (sourceName ?? "更新") + "链接。";
             }
         }
 
-        private void OnSaveClick(object sender, RoutedEventArgs e)
+        public bool SaveSettingsOnLeave()
         {
+            if (_restartRequested) return true;
             int retentionDays;
             if (!int.TryParse(_retentionBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out retentionDays)
                 || retentionDays < 1 || retentionDays > 3650)
             {
-                Ui.UseResource(_saveStatus, TextBlock.ForegroundProperty, "RedBrush");
-                _saveStatus.Text = "保存失败：备份保留天数必须是 1 到 3650 之间的整数。";
-                return;
+                AppDialogs.Error(Window.GetWindow(this), "无法保存设置",
+                    "备份保留天数必须是 1 到 3650 之间的整数。请修改后再离开设置页面。");
+                _retentionBox.Focus();
+                _retentionBox.SelectAll();
+                return false;
             }
             AppSettings.BackupRetentionDays = retentionDays;
             ReadControlsToSettings();
             string error;
-            if (AppSettings.Save(out error))
+            SettingsSaveErrorKind kind;
+            if (!AppSettings.Save(out error, out kind))
             {
-                LoadControlsFromSettings();
-                int purged = _services.Backup.PurgeExpired(AppSettings.BackupRetentionDays, out error);
-                Ui.UseResource(_saveStatus, TextBlock.ForegroundProperty, string.IsNullOrEmpty(error) ? "GreenBrush" : "YellowBrush");
-                _saveStatus.Text = "设置已保存。" + (purged > 0 ? " 已清理 " + purged + " 个过期备份批次。" : "")
-                    + (string.IsNullOrEmpty(error) ? "" : " 清理过期备份时出错：" + error);
+                if (HandleSettingsSaveFailure(error, kind == SettingsSaveErrorKind.AccessDenied))
+                {
+                    // 已恢复为上次保存的设置，允许继续离开设置页或关闭窗口。
+                    return true;
+                }
+                return false;
             }
-            else
+            OnSettingsSaved();
+            string purgeError;
+            _services.Backup.PurgeExpired(AppSettings.BackupRetentionDays, out purgeError);
+            if (!string.IsNullOrEmpty(purgeError))
             {
-                Ui.UseResource(_saveStatus, TextBlock.ForegroundProperty, "RedBrush");
-                _saveStatus.Text = "保存失败：" + error;
+                AppDialogs.Error(Window.GetWindow(this), "设置已保存，但清理过期备份失败", purgeError);
             }
+            return true;
+        }
+
+        /// <summary>
+        /// 在已经启动管理员实例之后调用：尽力保存仍然有效的设置，并阻止关窗流程再次弹出保存失败对话框。
+        /// </summary>
+        public void PrepareForElevatedRestart()
+        {
+            if (_restartRequested) return;
+            int retentionDays;
+            if (int.TryParse(_retentionBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out retentionDays)
+                && retentionDays >= 1 && retentionDays <= 3650)
+            {
+                AppSettings.BackupRetentionDays = retentionDays;
+                ReadControlsToSettings();
+                string error;
+                SettingsSaveErrorKind kind;
+                if (AppSettings.Save(out error, out kind))
+                {
+                    OnSettingsSaved();
+                }
+            }
+            _restartRequested = true;
         }
 
         private void OnResetClick(object sender, RoutedEventArgs e)
         {
+            if (!AppDialogs.Confirm(Window.GetWindow(this), "恢复默认设置",
+                "将恢复所有设置为默认值，并切换回默认主题与默认备份目录。\n\n此操作不能撤销。", "恢复默认"))
+            {
+                return;
+            }
             string oldBackup = _services.Backup.Root;
             string oldBackgroundImage = AppSettings.ThemeBackgroundImage;
             string defaultBackup = BackupService.GetDefaultRoot();
@@ -785,18 +1036,26 @@ namespace DiskCleaner.App
                 }
                 defaultBackup = normalized;
             }
+            ScheduleBackgroundImageDelete(oldBackgroundImage);
+            AppSettings.ThemeBackgroundImage = string.Empty;
             AppSettings.ResetDefaults();
-            ThemeManager.DeleteBackgroundImageIfOwned(oldBackgroundImage);
             AppSettings.BackupDirectory = defaultBackup;
             string saveError;
-            if (!AppSettings.Save(out saveError))
+            SettingsSaveErrorKind kind;
+            if (!AppSettings.Save(out saveError, out kind))
             {
-                AppDialogs.Error(Window.GetWindow(this), "无法保存默认设置", saveError ?? "未知错误");
+                LoadControlsFromSettings();
+                ThemeManager.Apply();
+                if (HandleSettingsSaveFailure(saveError, kind == SettingsSaveErrorKind.AccessDenied))
+                {
+                    return;
+                }
+                return;
             }
+            OnSettingsSaved();
             LoadControlsFromSettings();
             ThemeManager.Apply();
-            Ui.UseResource(_saveStatus, TextBlock.ForegroundProperty, "GreenBrush");
-            _saveStatus.Text = "已恢复默认设置并保存。";
+            AppDialogs.Info(Window.GetWindow(this), "恢复默认设置", "已恢复默认设置并保存。");
         }
 
         private void OnChangeBackupClick(object sender, RoutedEventArgs e)
@@ -818,15 +1077,14 @@ namespace DiskCleaner.App
                 AppSettings.BackupDirectory = normalized;
                 _backupPathText.Text = normalized;
                 string saveError;
-                if (!AppSettings.Save(out saveError))
+                SettingsSaveErrorKind kind;
+                if (!AppSettings.Save(out saveError, out kind))
                 {
-                    AppDialogs.Error(Window.GetWindow(this), "备份目录已更改，但设置保存失败", saveError ?? "未知错误");
+                    HandleSettingsSaveFailure(saveError, kind == SettingsSaveErrorKind.AccessDenied);
+                    return;
                 }
-                else
-                {
-                    Ui.UseResource(_saveStatus, TextBlock.ForegroundProperty, "GreenBrush");
-                    _saveStatus.Text = "备份目录已更改并完成旧备份迁移。";
-                }
+                OnSettingsSaved();
+                AppDialogs.Info(Window.GetWindow(this), "备份目录已更改", "备份目录已更改并完成旧备份迁移。");
             }
         }
 
@@ -842,6 +1100,42 @@ namespace DiskCleaner.App
             {
                 AppDialogs.Error(Window.GetWindow(this), "无法打开备份目录", error ?? "资源管理器启动失败。");
             }
+        }
+
+        private void OnResetBackupClick(object sender, RoutedEventArgs e)
+        {
+            string defaultBackup = BackupService.GetDefaultRoot();
+            string current = _services.Backup.Root;
+            string compareOld = (current ?? string.Empty).TrimEnd('\\');
+            string compareNew = (defaultBackup ?? string.Empty).TrimEnd('\\');
+            if (string.Equals(compareOld, compareNew, StringComparison.OrdinalIgnoreCase))
+            {
+                AppDialogs.Info(Window.GetWindow(this), "恢复默认备份位置", "当前已经使用默认备份位置：\n\n" + defaultBackup);
+                return;
+            }
+            if (!AppDialogs.Confirm(Window.GetWindow(this), "恢复默认备份位置",
+                "将把备份目录恢复为默认位置（软件安装目录下的 Backup 文件夹），并把当前备份目录中的全部备份迁移到该位置。\n\n默认位置：" + defaultBackup + "\n\n是否继续？", "恢复默认位置"))
+            {
+                return;
+            }
+            string error;
+            string normalized;
+            if (!_services.Backup.ChangeRoot(defaultBackup, out error, out normalized))
+            {
+                AppDialogs.Error(Window.GetWindow(this), "无法恢复默认备份位置", error ?? "迁移备份目录失败。");
+                return;
+            }
+            AppSettings.BackupDirectory = normalized;
+            _backupPathText.Text = normalized;
+            string saveError;
+            SettingsSaveErrorKind kind;
+            if (!AppSettings.Save(out saveError, out kind))
+            {
+                HandleSettingsSaveFailure(saveError, kind == SettingsSaveErrorKind.AccessDenied);
+                return;
+            }
+            OnSettingsSaved();
+            AppDialogs.Info(Window.GetWindow(this), "已恢复默认备份位置", "已恢复默认备份位置并完成旧备份迁移：\n\n" + normalized);
         }
 
         private void OnPurgeBackupClick(object sender, RoutedEventArgs e)
@@ -869,6 +1163,7 @@ namespace DiskCleaner.App
             string error;
             if (AdminUtil.RestartElevated(out error))
             {
+                PrepareForElevatedRestart();
                 Application.Current.Shutdown();
                 return;
             }

@@ -5,6 +5,21 @@ namespace DiskCleaner.Core
 {
     public static class DirectDeleteHelper
     {
+        public const string InUseMessage = "文件正被其他程序占用，已跳过（不会结束任何进程；请关闭相关程序后重试）";
+
+        /// <summary>判断删除/移动失败是否因为文件正被其他进程占用（共享冲突/锁冲突）。</summary>
+        public static bool IsInUseException(Exception ex)
+        {
+            if (ex == null) return false;
+            int code = ex.HResult & 0xFFFF;
+            if (ex is IOException && (code == 32 || code == 33)) return true;
+            string message = ex.Message ?? string.Empty;
+            return message.IndexOf("being used by another process", StringComparison.OrdinalIgnoreCase) >= 0
+                || message.IndexOf("正由另一进程使用", StringComparison.Ordinal) >= 0
+                || message.IndexOf("另一个程序正在使用", StringComparison.Ordinal) >= 0
+                || message.IndexOf("正由另一程序使用", StringComparison.Ordinal) >= 0;
+        }
+
         public static bool TryDeleteFile(string path, out string error)
         {
             error = null;
@@ -39,7 +54,7 @@ namespace DiskCleaner.Core
             }
             catch (Exception ex)
             {
-                error = ex.Message;
+                error = IsInUseException(ex) ? InUseMessage : ex.Message;
                 return false;
             }
         }

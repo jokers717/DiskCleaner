@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
@@ -8,11 +9,103 @@ using DiskCleaner.Core;
 
 namespace DiskCleaner.App
 {
+    public sealed class UpdateCheckSummary
+    {
+        public List<UpdateCheckResult> Results { get; set; }
+        public List<string> Errors { get; set; }
+        public UpdateCheckResult Selected { get; set; }
+
+        public bool AnySucceeded
+        {
+            get { return Results != null && Results.Count > 0; }
+        }
+    }
+
     public static class UpdateUi
     {
         public static UpdateCheckResult Check(string input)
         {
             return UpdateSourceResolver.Check(input, AppInfo.Version, AppInfo.AppDirectory);
+        }
+
+        public static List<UpdateSourceDefinition> GetFixedUpdateSources()
+        {
+            string error;
+            List<UpdateSourceDefinition> configured = UpdateSourceCatalog.Load(AppInfo.AppDirectory, out error);
+            List<UpdateSourceDefinition> fallback = UpdateSourceCatalog.CreateFallback();
+            List<UpdateSourceDefinition> sources = new List<UpdateSourceDefinition>();
+            UpdateSourceDefinition github = UpdateSourceCatalog.FindEnabledByType(configured, "github_release");
+            if (github == null) github = UpdateSourceCatalog.FindEnabledByType(fallback, "github_release");
+            UpdateSourceDefinition quark = UpdateSourceCatalog.FindEnabledByType(configured, "quark_share");
+            if (quark == null) quark = UpdateSourceCatalog.FindEnabledByType(fallback, "quark_share");
+            if (github != null) sources.Add(github);
+            if (quark != null) sources.Add(quark);
+            return sources;
+        }
+
+        public static UpdateSourceDefinition MatchFixedSource(List<UpdateSourceDefinition> sources, string input)
+        {
+            if (sources == null || sources.Count == 0) return null;
+            string value = (input ?? string.Empty).Trim();
+            if (value.Length == 0) return sources[0];
+            for (int i = 0; i < sources.Count; i++)
+            {
+                UpdateSourceDefinition source = sources[i];
+                if (string.Equals((source.Url ?? string.Empty).Trim(), value, StringComparison.OrdinalIgnoreCase)) return source;
+                if (string.Equals((source.Id ?? string.Empty).Trim(), value, StringComparison.OrdinalIgnoreCase)) return source;
+            }
+            return null;
+        }
+
+        public static UpdateCheckSummary CheckAll()
+        {
+            UpdateCheckSummary summary = new UpdateCheckSummary();
+            summary.Results = new List<UpdateCheckResult>();
+            summary.Errors = new List<string>();
+            List<UpdateSourceDefinition> fixedSources = GetFixedUpdateSources();
+            List<string> inputs = new List<string>();
+            for (int i = 0; i < fixedSources.Count; i++)
+            {
+                inputs.Add(fixedSources[i].Url);
+            }
+            string preferred = (AppSettings.UpdateSource ?? string.Empty).Trim();
+            UpdateSourceDefinition preferredFixed = MatchFixedSource(fixedSources, preferred);
+            if (preferred.Length > 0 && preferredFixed == null) inputs.Add(preferred);
+            string preferredForSelection = preferred.Length == 0
+                ? (fixedSources.Count > 0 ? fixedSources[0].Url : string.Empty)
+                : preferred;
+
+            List<Task<UpdateCheckResult>> tasks = new List<Task<UpdateCheckResult>>();
+            for (int i = 0; i < inputs.Count; i++)
+            {
+                string captured = inputs[i];
+                tasks.Add(Task.Run(() => Check(captured)));
+            }
+
+            for (int i = 0; i < inputs.Count; i++)
+            {
+                try
+                {
+                    summary.Results.Add(tasks[i].Result);
+                }
+                catch (Exception ex)
+                {
+                    string detail = ex.Message;
+                    AggregateException aggregate = ex as AggregateException;
+                    if (aggregate != null)
+                    {
+                        aggregate = aggregate.Flatten();
+                        if (aggregate.InnerExceptions.Count > 0) detail = aggregate.InnerExceptions[0].Message;
+                    }
+                    UpdateSourceDefinition matched = MatchFixedSource(fixedSources, inputs[i]);
+                    string label = matched != null && !string.IsNullOrEmpty(matched.Name)
+                        ? matched.Name
+                        : "自定义更新源";
+                    summary.Errors.Add(label + "：" + detail);
+                }
+            }
+            summary.Selected = UpdateCheckSelection.SelectBest(summary.Results, preferredForSelection);
+            return summary;
         }
 
         public static void ShowFound(Window owner, UpdateCheckResult result)
@@ -81,7 +174,7 @@ namespace DiskCleaner.App
             if (!_package.DownloadAvailable)
             {
                 TextBlock warning = Ui.Text(
-                    "\n程序内无法自动下载更新包。请打开更新分享页手动下载新版本。",
+                    "\n程序内无法自动下载更新包。请打开更新链接手动下载新版本。",
                     12, "YellowBrush", false);
                 warning.TextWrapping = TextWrapping.Wrap;
                 warning.Margin = new Thickness(0, 10, 0, 0);
@@ -158,7 +251,7 @@ namespace DiskCleaner.App
             string error;
             if (!QuarkClientService.OpenUpdateLink(_package.SourceLink, out usedClient, out clientName, out error))
             {
-                AppDialogs.Error(this, "无法打开更新分享页", error ?? "未找到可用的浏览器或夸克客户端。");
+                AppDialogs.Error(this, "无法打开更新链接", error ?? "未找到可用的浏览器或夸克客户端。");
                 return;
             }
             Ui.UseResource(_status, TextBlock.ForegroundProperty, "GreenBrush");
@@ -168,7 +261,7 @@ namespace DiskCleaner.App
             }
             else
             {
-                _status.Text = "已在默认浏览器中打开更新分享页，请在浏览器中下载新版本。";
+                _status.Text = "已在默认浏览器中打开更新链接，请在浏览器中下载新版本。";
             }
         }
 
@@ -247,8 +340,8 @@ namespace DiskCleaner.App
                 return true;
             }
             Ui.UseResource(_status, TextBlock.ForegroundProperty, "RedBrush");
-            _status.Text = "无法打开更新分享页：" + (browserError ?? error ?? "未知错误");
-            AppDialogs.Error(this, "无法打开更新分享页", browserError ?? error ?? "未找到可用的浏览器或夸克客户端。");
+            _status.Text = "无法打开更新链接：" + (browserError ?? error ?? "未知错误");
+            AppDialogs.Error(this, "无法打开更新链接", browserError ?? error ?? "未找到可用的浏览器或夸克客户端。");
             return true;
         }
     }

@@ -24,13 +24,16 @@ namespace DiskCleaner.Tests
                 Run("SafetyGuard 危险路径与文件名", TestSafetyGuard);
                 Run("FileSafetyClassifier 文件类型与文件头", delegate { TestFileClassifier(root); });
                 Run("FileSystemScanner 通配符与扫描", delegate { TestScanner(root); });
+                Run("安全保护：存档、浏览器隐私与云同步目录", delegate { TestAlwaysProtected(root); });
+                Run("疑似卸载残留判定", delegate { TestOrphanResidue(root); });
                 Run("CleanupItem 文件级选择", TestFileSelection);
                 Run("CleanupItem 同目录全选", TestDirectorySelection);
                 Run("RuleEngine 规则与系统清理规则", TestRuleEngine);
                 Run("AppJunkRuleProvider 应用日志、缓存与旧安装包", delegate { TestAppJunkRules(root); });
-                Run("AppJunkRuleProvider 扩展目录与下载残留", delegate { TestAppJunkExtendedRules(root); });
-                Run("AppJunkRuleProvider 非系统盘顶层目录", delegate { TestAppJunkTopLevelRules(root); });
-                Run("WeChatQqRuleProvider 规则", TestWeChatRules);
+            Run("AppJunkRuleProvider 扩展目录与下载残留", delegate { TestAppJunkExtendedRules(root); });
+            Run("AppJunkRuleProvider 非系统盘顶层目录", delegate { TestAppJunkTopLevelRules(root); });
+            Run("更新残留识别与被占用文件只报告", delegate { TestUpdaterResidueAndFileLock(root); });
+            Run("WeChatQqRuleProvider 规则", TestWeChatRules);
                 Run("UserAssist ROT13/TryParse", TestUserAssist);
                 Run("BackupService 备份、过期清理与迁移", delegate { TestBackupService(root); });
                 Run("Cleaner 备份清理与日志", delegate { TestCleaner(root); });
@@ -144,6 +147,121 @@ namespace DiskCleaner.Tests
             AssertTrue(!FileSafetyClassifier.IsAllowedBySafety(fakeTextLog, target), "伪装成 .txt 的可执行文件仍应被拒绝");
             target.AllowPackageFiles = true;
             AssertTrue(FileSafetyClassifier.IsAllowedBySafety(exe, target), "显式允许包文件的规则应可清理安装包");
+        }
+
+        private static void TestAlwaysProtected(string root)
+        {
+            string dir = Path.Combine(root, "protected");
+            string cache = Path.Combine(dir, "cache");
+            Directory.CreateDirectory(cache);
+            Directory.CreateDirectory(Path.Combine(dir, "save"));
+            Directory.CreateDirectory(Path.Combine(dir, "savedata"));
+            Directory.CreateDirectory(Path.Combine(dir, "OneDrive"));
+            Directory.CreateDirectory(Path.Combine(dir, "Saved Games"));
+            File.WriteAllText(Path.Combine(dir, "Cookies"), "session=secret");
+            File.WriteAllText(Path.Combine(dir, "Login Data"), "password=secret");
+            File.WriteAllText(Path.Combine(dir, "History"), "visited");
+            File.WriteAllText(Path.Combine(dir, "Web Data"), "autofill");
+            File.WriteAllText(Path.Combine(dir, "wallet.dat"), "wallet");
+            File.WriteAllText(Path.Combine(dir, "game.sav"), "progress");
+            File.WriteAllText(Path.Combine(dir, ".env"), "TOKEN=secret");
+            File.WriteAllText(Path.Combine(dir, "key.pem"), "private key");
+            File.WriteAllText(Path.Combine(dir, "config.kdbx"), "vault");
+            File.WriteAllText(Path.Combine(cache, "normal.tmp"), "cache");
+            File.WriteAllText(Path.Combine(cache, "Cookies"), "session");
+            File.WriteAllText(Path.Combine(cache, "game.sav"), "progress");
+            File.WriteAllText(Path.Combine(dir, "save", "slot.tmp"), "save data");
+            File.WriteAllText(Path.Combine(dir, "savedata", "a.tmp"), "save data");
+            File.WriteAllText(Path.Combine(dir, "OneDrive", "a.tmp"), "cloud");
+            File.WriteAllText(Path.Combine(dir, "Saved Games", "a.tmp"), "save data");
+
+            AssertTrue(FileSafetyClassifier.IsAlwaysProtectedFile(Path.Combine(cache, "Cookies")), "Cookies 必须永久保护");
+            AssertTrue(FileSafetyClassifier.IsAlwaysProtectedFile(Path.Combine(dir, "Login Data")), "Login Data 必须永久保护");
+            AssertTrue(FileSafetyClassifier.IsAlwaysProtectedFile(Path.Combine(dir, "wallet.dat")), "wallet.dat 必须永久保护");
+            AssertTrue(FileSafetyClassifier.IsAlwaysProtectedFile(Path.Combine(dir, "game.sav")), ".sav 存档必须永久保护");
+            AssertTrue(FileSafetyClassifier.IsAlwaysProtectedFile(Path.Combine(dir, ".env")), ".env 凭据必须永久保护");
+            AssertTrue(FileSafetyClassifier.IsAlwaysProtectedFile(Path.Combine(dir, "key.pem")), ".pem 私钥必须永久保护");
+            AssertTrue(FileSafetyClassifier.IsAlwaysProtectedFile(Path.Combine(dir, "config.kdbx")), "KeePass 数据库必须永久保护");
+            AssertTrue(!FileSafetyClassifier.IsAlwaysProtectedFile(Path.Combine(cache, "normal.tmp")), "普通缓存文件不应被当成隐私文件");
+            AssertTrue(FileSafetyClassifier.IsProtectedDirectoryName("save") && FileSafetyClassifier.IsProtectedDirectoryName("Saved Games") && FileSafetyClassifier.IsProtectedDirectoryName("存档"), "存档目录名应识别");
+            AssertTrue(FileSafetyClassifier.IsProtectedDirectoryName("OneDrive") && FileSafetyClassifier.IsProtectedDirectoryName("Dropbox"), "云同步目录名应识别");
+
+            CleanupTarget target = new CleanupTarget();
+            target.Root = dir;
+            target.IncludePatterns = new string[] { "*" };
+            target.Recursive = true;
+            target.MinAgeDays = 0;
+            target.AllowTextFiles = true;
+            target.AllowPackageFiles = true;
+            target.AllowProtectedFiles = true;
+            AssertTrue(!FileSafetyClassifier.IsAllowedBySafety(Path.Combine(cache, "Cookies"), target), "即使 AllowProtectedFiles 也不能放行 Cookies");
+            AssertTrue(!FileSafetyClassifier.IsAllowedBySafety(Path.Combine(cache, "game.sav"), target), "即使 AllowProtectedFiles 也不能放行存档文件");
+            AssertTrue(FileSafetyClassifier.IsAllowedBySafety(Path.Combine(cache, "normal.tmp"), target), "普通缓存文件应保留");
+
+            ScanSnapshot snapshot = FileSystemScanner.Scan(new List<CleanupTarget> { target }, CancellationToken.None, null);
+            List<string> names = new List<string>();
+            for (int i = 0; i < snapshot.Files.Count; i++) names.Add(Path.GetFileName(snapshot.Files[i].Path));
+            AssertTrue(names.Contains("normal.tmp"), "普通缓存文件应被扫描到");
+            AssertTrue(!names.Contains("Cookies") && !names.Contains("game.sav") && !names.Contains("Login Data") && !names.Contains("History"), "隐私与存档文件不应进入扫描结果");
+            AssertTrue(!names.Contains("slot.tmp") && !names.Contains("a.tmp"), "存档目录和云同步目录里的文件不应进入扫描结果");
+            AssertTrue(names.Count == 1, "受保护目录/文件应全部被跳过，实际扫描到：" + names.Count + " 个：" + string.Join(",", names.ToArray()));
+        }
+
+        private static void TestOrphanResidue(string root)
+        {
+            string dir = Path.Combine(root, "orphan");
+            string oldApp = Path.Combine(dir, "OldApp");
+            Directory.CreateDirectory(Path.Combine(oldApp, "logs"));
+            Directory.CreateDirectory(Path.Combine(oldApp, "cache"));
+            File.WriteAllText(Path.Combine(oldApp, "logs", "app.log"), "log");
+            File.WriteAllText(Path.Combine(oldApp, "cache", "a.tmp"), "tmp");
+            File.WriteAllText(Path.Combine(oldApp, "setup.exe"), "MZ fake");
+            File.WriteAllText(Path.Combine(oldApp, "notes.md"), "docs");
+            DateTime old = DateTime.UtcNow.AddDays(-200);
+            SetTreeOld(oldApp, old);
+            AssertTrue(OrphanResidueRuleProvider.LooksLikeOrphanResidue(oldApp, DateTime.UtcNow.AddDays(-180)), "超过 180 天且有缓存/日志文件的旧目录应判为疑似残留");
+
+            string game = Path.Combine(dir, "OldGame");
+            Directory.CreateDirectory(Path.Combine(game, "saves"));
+            Directory.CreateDirectory(Path.Combine(game, "cache"));
+            File.WriteAllText(Path.Combine(game, "saves", "slot.sav"), "save");
+            File.WriteAllText(Path.Combine(game, "cache", "a.tmp"), "tmp");
+            SetTreeOld(game, old);
+            AssertTrue(!OrphanResidueRuleProvider.LooksLikeOrphanResidue(game, DateTime.UtcNow.AddDays(-180)), "含 saves 存档目录的旧目录不应当成残留");
+
+            string cloud = Path.Combine(dir, "OldCloud");
+            Directory.CreateDirectory(Path.Combine(cloud, "OneDrive"));
+            File.WriteAllText(Path.Combine(cloud, "OneDrive", "a.tmp"), "tmp");
+            SetTreeOld(cloud, old);
+            AssertTrue(!OrphanResidueRuleProvider.LooksLikeOrphanResidue(cloud, DateTime.UtcNow.AddDays(-180)), "含 OneDrive 目录的不应当成残留");
+
+            string fresh = Path.Combine(dir, "FreshApp");
+            Directory.CreateDirectory(Path.Combine(fresh, "cache"));
+            File.WriteAllText(Path.Combine(fresh, "cache", "b.tmp"), "new");
+            SetTreeDirOld(fresh, old);
+            SetTreeDirOld(Path.Combine(fresh, "cache"), old);
+            File.SetLastWriteTimeUtc(Path.Combine(fresh, "cache", "b.tmp"), DateTime.UtcNow);
+            AssertTrue(!OrphanResidueRuleProvider.LooksLikeOrphanResidue(fresh, DateTime.UtcNow.AddDays(-180)), "近期仍有更新的目录不应当成残留");
+
+            string plain = Path.Combine(dir, "PlainApp");
+            Directory.CreateDirectory(Path.Combine(plain, "docs"));
+            File.WriteAllText(Path.Combine(plain, "docs", "readme.md"), "docs only");
+            SetTreeOld(plain, old);
+            AssertTrue(!OrphanResidueRuleProvider.LooksLikeOrphanResidue(plain, DateTime.UtcNow.AddDays(-180)), "没有日志/缓存/旧包文件时不应当成残留");
+        }
+
+        private static void SetTreeDirOld(string dir, DateTime oldUtc)
+        {
+            Directory.SetLastWriteTimeUtc(dir, oldUtc);
+        }
+
+        private static void SetTreeOld(string dir, DateTime oldUtc)
+        {
+            string[] files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories);
+            for (int i = 0; i < files.Length; i++) File.SetLastWriteTimeUtc(files[i], oldUtc);
+            string[] dirs = Directory.GetDirectories(dir, "*", SearchOption.AllDirectories);
+            for (int i = 0; i < dirs.Length; i++) Directory.SetLastWriteTimeUtc(dirs[i], oldUtc);
+            Directory.SetLastWriteTimeUtc(dir, oldUtc);
         }
 
         private static void TestFileSelection()
@@ -287,8 +405,12 @@ namespace DiskCleaner.Tests
             Directory.CreateDirectory(skipWeChat);
             Directory.CreateDirectory(installers);
 
-            string oldCache = Path.Combine(cache, "old.dat");
-            string newCache = Path.Combine(cache, "new.dat");
+            string oldCache = Path.Combine(cache, "old.tmp");
+            string newCache = Path.Combine(cache, "new.tmp");
+            string cacheFont = Path.Combine(cache, "font.ttf");
+            string cacheModel = Path.Combine(cache, "model.model");
+            string cacheThumb = Path.Combine(cache, "thumb_photo.jpg");
+            string cachePhoto = Path.Combine(cache, "photo.jpg");
             string oldLog = Path.Combine(log, "old.log");
             string oldText = Path.Combine(log, "old.txt");
             string newLog = Path.Combine(log, "new.log");
@@ -297,6 +419,10 @@ namespace DiskCleaner.Tests
             string newInstaller = Path.Combine(installers, "new-setup.exe");
             File.WriteAllText(oldCache, "cache");
             File.WriteAllText(newCache, "cache");
+            File.WriteAllText(cacheFont, "font");
+            File.WriteAllText(cacheModel, "model");
+            File.WriteAllText(cacheThumb, "thumb photo");
+            File.WriteAllText(cachePhoto, "user photo");
             File.WriteAllText(oldLog, "log");
             File.WriteAllText(oldText, "text log");
             File.WriteAllText(newLog, "log");
@@ -305,6 +431,10 @@ namespace DiskCleaner.Tests
             File.WriteAllText(newInstaller, "MZ fake installer");
             DateTime old = DateTime.UtcNow.AddDays(-40);
             SetAge(oldCache, old);
+            SetAge(cacheFont, old);
+            SetAge(cacheModel, old);
+            SetAge(cacheThumb, old);
+            SetAge(cachePhoto, old);
             SetAge(oldLog, old);
             SetAge(oldText, old);
             SetAge(skipped, old);
@@ -315,16 +445,26 @@ namespace DiskCleaner.Tests
             List<string> downloads = new List<string> { installers };
             List<CleanupRule> rules = provider.BuildRulesForDrive("T", containers, downloads);
             CleanupRule cacheRule = FindRule(rules, "app_caches_T");
+            CleanupRule candidateRule = FindRule(rules, "app_caches_other_T");
             CleanupRule logRule = FindRule(rules, "app_logs_T");
             CleanupRule installerRule = FindRule(rules, "old_installers_T");
-            AssertTrue(cacheRule != null && logRule != null && installerRule != null, "应用垃圾规则缺失");
+            AssertTrue(cacheRule != null && candidateRule != null && logRule != null && installerRule != null, "应用垃圾规则缺失");
             AssertTrue(cacheRule.Category == "应用缓存" && cacheRule.Risk == RiskLevel.Safe, "缓存规则分类/风险错误");
+            AssertTrue(candidateRule.Risk == RiskLevel.Confirm && candidateRule.DeleteMode == DeleteMode.Recycle, "缓存中的其他文件应为需确认+备份清理");
             AssertTrue(logRule.Category == "应用日志" && logRule.Risk == RiskLevel.Safe, "日志规则分类/风险错误");
             AssertTrue(installerRule.Risk == RiskLevel.Confirm && installerRule.DeleteMode == DeleteMode.Recycle, "旧安装包应为需确认+备份清理");
 
             RuleScanner scanner = new RuleScanner();
             ScanSnapshot cacheSnap = scanner.Scan(cacheRule, CancellationToken.None);
-            AssertTrue(cacheSnap.FileCount == 1 && ContainsPath(cacheSnap.Files, oldCache), "缓存规则应只扫描旧缓存文件");
+            AssertTrue(cacheSnap.FileCount == 2 && ContainsPath(cacheSnap.Files, oldCache) && ContainsPath(cacheSnap.Files, cacheThumb),
+                "推荐缓存规则应扫描旧缓存文件和缩略图");
+            AssertTrue(!ContainsPath(cacheSnap.Files, cacheFont) && !ContainsPath(cacheSnap.Files, cacheModel) && !ContainsPath(cacheSnap.Files, cachePhoto),
+                "缓存目录里的字体、模型和用户图片不能直接当缓存清理");
+            ScanSnapshot candidateSnap = scanner.Scan(candidateRule, CancellationToken.None);
+            AssertTrue(ContainsPath(candidateSnap.Files, cacheFont) && ContainsPath(candidateSnap.Files, cacheModel) && ContainsPath(candidateSnap.Files, cachePhoto),
+                "需确认规则应列出缓存目录中的字体、模型和图片供用户自行决定");
+            AssertTrue(!ContainsPath(candidateSnap.Files, oldCache) && !ContainsPath(candidateSnap.Files, cacheThumb) && !ContainsPath(candidateSnap.Files, newCache),
+                "需确认规则不应重复收录已归入推荐清理的文件或未满 7 天的新文件");
             ScanSnapshot logSnap = scanner.Scan(logRule, CancellationToken.None);
             AssertTrue(logSnap.FileCount == 2 && ContainsPath(logSnap.Files, oldLog) && ContainsPath(logSnap.Files, oldText),
                 "日志规则应扫描旧 .log 与旧 .txt，且不扫描新日志");
@@ -345,11 +485,12 @@ namespace DiskCleaner.Tests
             string downloadLog = Path.Combine(downloads, "logs", "old.log");
             string nestedLog = Path.Combine(nestedDownloads, "logs", "old.log");
             string rootLog = Path.Combine(testRoot, "logs", "old.log");
-            string appCache = Path.Combine(app, "Cache", "old.dat");
-            string downloadCache = Path.Combine(downloads, "cache", "old.dat");
-            string steamCache = Path.Combine(testRoot, "SteamLibrary", "steamapps", "shadercache", "old.bin");
+            string appCache = Path.Combine(app, "Cache", "old.tmp");
+            string cacheFont = Path.Combine(app, "Cache", "old.ttf");
+            string downloadCache = Path.Combine(downloads, "cache", "old.cache");
+            string steamCache = Path.Combine(testRoot, "SteamLibrary", "steamapps", "shadercache", "old.tmp");
             string tempFile = Path.Combine(testRoot, "Temp", "old.tmp");
-            string delivery = Path.Combine(testRoot, "DeliveryOptimization", "Cache", "old.dat");
+            string delivery = Path.Combine(testRoot, "DeliveryOptimization", "Cache", "old.tmp");
             string oldExe = Path.Combine(downloads, "old-setup.exe");
             string oldZip = Path.Combine(downloads, "old-archive.zip");
             string oldPart = Path.Combine(downloads, "old-download.part");
@@ -363,6 +504,7 @@ namespace DiskCleaner.Tests
             WriteAgedFile(nestedLog, "nested log", old);
             WriteAgedFile(rootLog, "root log", old);
             WriteAgedFile(appCache, "app cache", old);
+            WriteAgedFile(cacheFont, "font in cache", old);
             WriteAgedFile(downloadCache, "download cache", old);
             WriteAgedFile(steamCache, "shader cache", old);
             WriteAgedFile(tempFile, "temp", old);
@@ -398,6 +540,11 @@ namespace DiskCleaner.Tests
                 && ContainsPath(cacheSnap.Files, downloadCache)
                 && ContainsPath(cacheSnap.Files, steamCache),
                 "缓存规则应扫描应用、下载目录和 Steam 着色器缓存");
+            AssertTrue(!ContainsPath(cacheSnap.Files, cacheFont), "缓存目录里的字体素材不能当缓存清理");
+            CleanupRule candidateRule = FindRule(rules, "app_caches_other_T");
+            AssertTrue(candidateRule != null && candidateRule.Risk == RiskLevel.Confirm, "缺少缓存中其他文件的需确认规则");
+            ScanSnapshot candidateSnap = scanner.Scan(candidateRule, CancellationToken.None);
+            AssertTrue(ContainsPath(candidateSnap.Files, cacheFont), "需确认规则应能列出缓存里的字体供用户查看");
             ScanSnapshot tempSnap = scanner.Scan(tempRule, CancellationToken.None);
             AssertTrue(tempSnap.FileCount == 2
                 && ContainsPath(tempSnap.Files, tempFile)
@@ -418,9 +565,9 @@ namespace DiskCleaner.Tests
         {
             string testRoot = Path.Combine(root, "app-junk-top");
             string topAppLog = Path.Combine(testRoot, "CustomPrograms", "NotesApp", "logs", "old.log");
-            string topAppCache = Path.Combine(testRoot, "CustomPrograms", "NotesApp", "Cache", "old.dat");
+            string topAppCache = Path.Combine(testRoot, "CustomPrograms", "NotesApp", "Cache", "old.tmp");
             string rootLog = Path.Combine(testRoot, "logs", "old.log");
-            string rootCache = Path.Combine(testRoot, "Cache", "old.dat");
+            string rootCache = Path.Combine(testRoot, "Cache", "old.tmp");
             string weChatLog = Path.Combine(testRoot, "WeChat", "logs", "old.log");
             string weChatCache = Path.Combine(testRoot, "WeChat", "Cache", "old.dat");
             string programFilesLog = Path.Combine(testRoot, "Program Files", "DemoApp", "logs", "old.log");
@@ -711,6 +858,78 @@ namespace DiskCleaner.Tests
             AssertTrue(residueBackupFiles == 0, "残留直接清理不应生成备份文件");
         }
 
+        private static void TestUpdaterResidueAndFileLock(string root)
+        {
+            string testRoot = Path.Combine(root, "updater-residue");
+            string container = Path.Combine(testRoot, "apps");
+            string app = Path.Combine(container, "Demo");
+            string inExe = Path.Combine(app, "Old-Updater", "pending", "update.exe");
+            string inMsi = Path.Combine(app, "update-cache", "patch.msi");
+            string freshExe = Path.Combine(app, "New-Updater", "new.exe");
+            string note = Path.Combine(app, "New-Updater", "readme.txt");
+            string otherExe = Path.Combine(app, "data", "old.exe");
+            DateTime old = DateTime.UtcNow.AddDays(-10);
+            WriteAgedFile(inExe, "MZ old", old);
+            WriteAgedFile(inMsi, "fake msi", old);
+            WriteAgedFile(freshExe, "MZ new", DateTime.UtcNow);
+            WriteAgedFile(note, "notes", old);
+            WriteAgedFile(otherExe, "MZ other", old);
+
+            AssertTrue(AppJunkRuleProvider.IsUpdaterDirectoryName("Foo-Updater") && AppJunkRuleProvider.IsUpdaterDirectoryName("updater-cache") && AppJunkRuleProvider.IsUpdaterDirectoryName("Updates"), "更新器目录名识别失败");
+            AssertTrue(!AppJunkRuleProvider.IsUpdaterDirectoryName("MyData"), "普通目录不应识别为更新器目录");
+
+            List<CleanupRule> rules = new AppJunkRuleProvider(new PathService()).BuildRulesForDrive("T", new List<string> { container }, new List<string>(), testRoot);
+            CleanupRule updaterRule = FindRule(rules, "update_residue_T");
+            AssertTrue(updaterRule != null && updaterRule.Risk == RiskLevel.Confirm, "缺少更新残留规则或不是需确认级别");
+            RuleScanner scanner = new RuleScanner();
+            ScanSnapshot snap = scanner.Scan(updaterRule, CancellationToken.None);
+            AssertTrue(snap.FileCount == 2 && ContainsPath(snap.Files, inExe) && ContainsPath(snap.Files, inMsi), "更新残留规则应只收更新器目录中的安装包/补丁");
+            AssertTrue(!ContainsPath(snap.Files, freshExe) && !ContainsPath(snap.Files, note) && !ContainsPath(snap.Files, otherExe), "更新残留规则不应收新文件、非安装包或非更新器目录文件");
+            CleanupItem updaterItem = new CleanupItem(updaterRule);
+            updaterItem.ApplyScan(snap);
+            AssertTrue(!updaterItem.IsSelected, "更新残留规则默认不应勾选");
+
+            CleanupRule confirmRule = new CleanupRule();
+            confirmRule.Id = "confirm_default";
+            confirmRule.Name = "需确认默认值测试";
+            confirmRule.Risk = RiskLevel.Confirm;
+            confirmRule.Kind = RuleKind.Files;
+            AssertTrue(!new CleanupItem(confirmRule).IsSelected, "需确认规则默认不应勾选");
+
+            string lockDir = Path.Combine(testRoot, "locked");
+            Directory.CreateDirectory(lockDir);
+            string lockedFile = Path.Combine(lockDir, "busy.tmp");
+            File.WriteAllText(lockedFile, "busy");
+            string lockedError = null;
+            using (FileStream hold = new FileStream(lockedFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                AssertTrue(!DirectDeleteHelper.TryDeleteFile(lockedFile, out lockedError) && File.Exists(lockedFile), "被占用文件不应被删除");
+                AssertTrue(lockedError != null && lockedError.Contains("占用"), "被占用文件应给出明确报告：" + lockedError);
+                CleanupRule lockRule = new CleanupRule();
+                lockRule.Id = "lock_test";
+                lockRule.Name = "占用文件测试";
+                lockRule.Risk = RiskLevel.Safe;
+                lockRule.Kind = RuleKind.Files;
+                CleanupTarget lockTarget = new CleanupTarget();
+                lockTarget.Root = lockDir;
+                lockTarget.IncludePatterns = new string[] { "*.tmp" };
+                lockTarget.Recursive = true;
+                lockRule.Targets.Add(lockTarget);
+                CleanupItem lockItem = new CleanupItem(lockRule);
+                lockItem.ApplyScan(scanner.Scan(lockRule, CancellationToken.None));
+                LogService lockLog = new LogService(Path.Combine(testRoot, "lock-logs"));
+                BackupService lockBackup = new BackupService(Path.Combine(testRoot, "lock-backup"), lockLog);
+                CleanResult lockResult = new Cleaner(lockLog, lockBackup).Clean(lockItem, CancellationToken.None, null, DeleteStrategy.Direct);
+                AssertTrue(lockResult.Failed == 1 && lockResult.Deleted == 0 && File.Exists(lockedFile), "被占用文件应只报告失败而不删除 failed=" + lockResult.Failed + " deleted=" + lockResult.Deleted + " exists=" + File.Exists(lockedFile) + " fail0=" + (lockResult.FailureSummaries.Count > 0 ? lockResult.FailureSummaries[0] : "none"));
+                string failText = lockResult.FailureSummaries.Count > 0 ? lockResult.FailureSummaries[0] : string.Empty;
+                AssertTrue(failText.Contains("占用") && failText.Contains("不会结束任何进程"), "占用失败报告应说明不会强杀进程：" + failText);
+                AssertTrue(lockLog.ReadRecentLines(20).Contains("占用"), "占用失败应写入本地日志");
+            }
+            AssertTrue(File.Exists(lockedFile), "占用解除前文件应仍在原处");
+            string afterError;
+            AssertTrue(DirectDeleteHelper.TryDeleteFile(lockedFile, out afterError) && !File.Exists(lockedFile), "占用解除后文件应可删除");
+        }
+
         private static void TestFileScanners(string root)
         {
             string dir = Path.Combine(root, "files");
@@ -900,8 +1119,59 @@ namespace DiskCleaner.Tests
             string emptyDir = Path.Combine(work, "empty");
             Directory.CreateDirectory(emptyDir);
             List<UpdateSourceDefinition> fallback = UpdateSourceCatalog.Load(emptyDir, out fallbackError);
-            AssertTrue(fallbackError == null && fallback.Count == 1, "缺少配置文件时应回退为内置夸克源");
-            AssertEqual(QuarkShareClient.DefaultShareUrl, fallback[0].Url, "内置默认夸克链接错误");
+            AssertTrue(fallbackError == null && fallback.Count == 2, "缺少配置文件时应回退为内置 GitHub 与夸克双源");
+            AssertEqual(UpdateSourceCatalog.DefaultGitHubRepositoryUrl, fallback[0].Url, "内置默认 GitHub 链接错误");
+            AssertEqual("github_release", fallback[0].Type, "内置默认更新源类型错误");
+            AssertEqual("github-release", fallback[0].Id, "内置默认更新源 id 错误");
+            AssertTrue(fallback[0].Enabled && fallback[0].IsDefault, "内置 GitHub 源应默认启用并设为默认");
+            AssertEqual("quark-main", fallback[1].Id, "内置备用夸克源 id 错误");
+            AssertEqual(QuarkShareClient.DefaultShareUrl, fallback[1].Url, "内置备用夸克源链接错误");
+            AssertTrue(fallback[1].Enabled && !fallback[1].IsDefault, "内置夸克源应启用但非默认");
+            UpdateSourceDefinition githubByType = UpdateSourceCatalog.FindEnabledByType(fallback, "github");
+            AssertTrue(githubByType != null && githubByType.Id == "github-release", "按类型查找启用 GitHub 源错误");
+            UpdateSourceDefinition quarkByType = UpdateSourceCatalog.FindEnabledByType(fallback, "quark_share");
+            AssertTrue(quarkByType != null && quarkByType.Id == "quark-main", "按类型查找启用夸克源错误");
+
+            UpdateCheckResult githubChoice = new UpdateCheckResult
+            {
+                Input = fallback[0].Url,
+                Source = fallback[0],
+                Package = new UpdatePackageInfo
+                {
+                    Version = new Version(0, 5, 2, 0), VersionText = "0.5.2", IsNewer = true
+                }
+            };
+            UpdateCheckResult higherQuarkChoice = new UpdateCheckResult
+            {
+                Input = fallback[1].Url,
+                Source = fallback[1],
+                Package = new UpdatePackageInfo
+                {
+                    Version = new Version(0, 5, 3, 0), VersionText = "0.5.3", IsNewer = true
+                }
+            };
+            List<UpdateCheckResult> candidates = new List<UpdateCheckResult>();
+            candidates.Add(githubChoice);
+            candidates.Add(higherQuarkChoice);
+            AssertTrue(ReferenceEquals(UpdateCheckSelection.SelectBest(candidates, fallback[0].Url), higherQuarkChoice),
+                "双源检查应优先选择版本更高的来源");
+
+            UpdateCheckResult sameVersionQuark = new UpdateCheckResult
+            {
+                Input = fallback[1].Url,
+                Source = fallback[1],
+                Package = new UpdatePackageInfo
+                {
+                    Version = new Version(0, 5, 2, 0), VersionText = "0.5.2", IsNewer = true
+                }
+            };
+            candidates = new List<UpdateCheckResult>();
+            candidates.Add(githubChoice);
+            candidates.Add(sameVersionQuark);
+            AssertTrue(ReferenceEquals(UpdateCheckSelection.SelectBest(candidates, fallback[0].Url), githubChoice),
+                "同版本时应优先使用用户选择的 GitHub 默认源");
+            AssertTrue(ReferenceEquals(UpdateCheckSelection.SelectBest(candidates, fallback[1].Url), sameVersionQuark),
+                "同版本时应优先使用用户选择的夸克默认源");
 
             AssertEqual("f812c106b17f", QuarkShareClient.ExtractShareId("https://pan.quark.cn/s/f812c106b17f"),
                 "夸克分享链接解析错误");

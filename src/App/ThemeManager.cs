@@ -531,27 +531,15 @@ namespace DiskCleaner.App
 
                 string directory = BackgroundImageDirectory;
                 if (!Directory.Exists(directory)) Directory.CreateDirectory(directory);
-                string destination = Path.Combine(directory, "theme-background" + extension);
-                string sourceFull = Path.GetFullPath(sourcePath);
-                string destinationFull = Path.GetFullPath(destination);
-                if (!string.Equals(sourceFull, destinationFull, StringComparison.OrdinalIgnoreCase))
+                // 每次导入都写入一个新的文件名，旧图片保留到设置成功保存后再删除。
+                // 这样保存失败时可以一键恢复原来的背景图片，而不会丢掉旧文件。
+                string destination;
+                do
                 {
-                    string[] existing = Directory.GetFiles(directory, "theme-background.*");
-                    for (int i = 0; i < existing.Length; i++)
-                    {
-                        try
-                        {
-                            if (!string.Equals(Path.GetFullPath(existing[i]), destinationFull, StringComparison.OrdinalIgnoreCase))
-                            {
-                                File.Delete(existing[i]);
-                            }
-                        }
-                        catch
-                        {
-                        }
-                    }
-                    File.Copy(sourcePath, destination, true);
+                    destination = Path.Combine(directory, "theme-background-" + Guid.NewGuid().ToString("N").Substring(0, 12) + extension);
                 }
+                while (File.Exists(destination));
+                File.Copy(sourcePath, destination, false);
                 storedPath = destination;
                 return true;
             }

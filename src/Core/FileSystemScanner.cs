@@ -90,6 +90,8 @@ namespace DiskCleaner.Core
                         FileAttributes attributes;
                         if (!FileTreeWalker.TryGetAttributes(sub, out attributes)) continue;
                         if (SafetyGuard.IsReparseOrPlaceholder(attributes)) continue;
+                        // 存档目录与云同步目录是用户数据，不进入缓存/日志扫描的递归。
+                        if (FileSafetyClassifier.IsProtectedDirectoryName(sub.Name)) continue;
                         pending.Push(sub.FullName);
                     }
                 }

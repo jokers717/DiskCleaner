@@ -1,12 +1,26 @@
 using System;
 using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using DiskCleaner.Core;
 
 namespace DiskCleaner.App
 {
+    public enum SettingsSaveFailureChoice
+    {
+        RevertUnsaved,
+        RestartAsAdmin,
+        Stay
+    }
+
+    public enum StartupElevationChoice
+    {
+        ContinueStandard,
+        RestartAsAdmin
+    }
+
     public static class AppDialogs
     {
         public static Window OwnerOrMain(Window owner)
@@ -47,6 +61,20 @@ namespace DiskCleaner.App
             bool? result = window.ShowDialog();
             strategy = window.Strategy;
             return result == true && window.Confirmed;
+        }
+
+        public static SettingsSaveFailureChoice ShowSettingsSaveFailure(Window owner, string detail, bool permissionDenied)
+        {
+            SettingsSaveFailureWindow window = new SettingsSaveFailureWindow(OwnerOrMain(owner), detail, permissionDenied);
+            window.ShowDialog();
+            return window.Choice;
+        }
+
+        public static StartupElevationChoice ShowStartupElevation(Window owner)
+        {
+            StartupElevationWindow window = new StartupElevationWindow(OwnerOrMain(owner));
+            window.ShowDialog();
+            return window.Choice;
         }
 
         public static void OpenLocation(Window owner, string path)
@@ -211,6 +239,167 @@ namespace DiskCleaner.App
                     Confirmed = false; DialogResult = false; };
                 buttons.Children.Insert(0, cancelButton);
             }
+
+            root.Children.Add(buttons);
+            Content = root;
+        }
+    }
+
+    public class StartupElevationWindow : Window
+    {
+        public StartupElevationChoice Choice { get; private set; }
+
+        public StartupElevationWindow(Window owner)
+        {
+            Choice = StartupElevationChoice.ContinueStandard;
+            Title = "是否以管理员身份运行磁盘清理器？";
+            Width = 600;
+            SizeToContent = SizeToContent.Height;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
+            if (owner != null) Owner = owner;
+            SetResourceReference(BackgroundProperty, "SurfaceBrush");
+
+            StackPanel root = new StackPanel();
+            root.Margin = new Thickness(26);
+
+            TextBlock heading = Ui.Text("是否以管理员身份运行磁盘清理器？", 18, "TextBrush", true);
+            heading.Margin = new Thickness(0, 0, 0, 12);
+            root.Children.Add(heading);
+
+            TextBlock why = Ui.Text(
+                "部分清理和扫描功能需要管理员权限：受保护的 Windows 缓存、ProgramData 与其他用户配置目录，以及 HKLM 中的卸载信息，在标准权限下可能无法读取或处理。",
+                13, "TextBrush", false);
+            why.LineHeight = 22;
+            why.TextWrapping = TextWrapping.Wrap;
+            root.Children.Add(why);
+
+            TextBlock choices = Ui.Text(
+                "点击“以管理员身份重启”后，Windows 会显示 UAC 确认窗口，同意后会以管理员身份重新打开磁盘清理器。",
+                13, "TextBrush", false);
+            choices.LineHeight = 22;
+            choices.TextWrapping = TextWrapping.Wrap;
+            choices.Margin = new Thickness(0, 10, 0, 12);
+            root.Children.Add(choices);
+
+            TextBlock note = Ui.Text("即使以管理员身份运行，程序仍只处理规则声明的路径并执行同样的安全校验。", 11.5, "MutedBrush", false);
+            note.TextWrapping = TextWrapping.Wrap;
+            note.Margin = new Thickness(0, 0, 0, 20);
+            root.Children.Add(note);
+
+            StackPanel buttons = new StackPanel();
+            buttons.Orientation = Orientation.Horizontal;
+            buttons.HorizontalAlignment = HorizontalAlignment.Right;
+
+            Button standardButton = Ui.Button("以标准权限继续", "SecondaryButton", null);
+            standardButton.IsCancel = true;
+            standardButton.MinWidth = 120;
+            AutomationProperties.SetAutomationId(standardButton, "StartupElevation_StandardButton");
+            standardButton.Click += delegate
+            {
+                Choice = StartupElevationChoice.ContinueStandard;
+                DialogResult = false;
+            };
+            buttons.Children.Add(standardButton);
+
+            Button elevateButton = Ui.Button("以管理员身份重启", "PrimaryButton", null);
+            elevateButton.IsDefault = true;
+            elevateButton.MinWidth = 140;
+            elevateButton.Margin = new Thickness(10, 0, 0, 0);
+            AutomationProperties.SetAutomationId(elevateButton, "StartupElevation_ElevateButton");
+            elevateButton.Click += delegate
+            {
+                Choice = StartupElevationChoice.RestartAsAdmin;
+                DialogResult = true;
+            };
+            buttons.Children.Add(elevateButton);
+
+            root.Children.Add(buttons);
+            Content = root;
+        }
+    }
+
+    public class SettingsSaveFailureWindow : Window
+    {
+        public SettingsSaveFailureChoice Choice { get; private set; }
+
+        public SettingsSaveFailureWindow(Window owner, string detail, bool permissionDenied)
+        {
+            Choice = SettingsSaveFailureChoice.Stay;
+            Title = permissionDenied ? "权限不足，无法保存设置" : "无法保存设置";
+            Width = 580;
+            SizeToContent = SizeToContent.Height;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
+            if (owner != null) Owner = owner;
+            SetResourceReference(BackgroundProperty, "SurfaceBrush");
+
+            StackPanel root = new StackPanel();
+            root.Margin = new Thickness(24);
+
+            TextBlock heading = Ui.Text(Title, 18, "TextBrush", true);
+            heading.Margin = new Thickness(0, 0, 0, 12);
+            root.Children.Add(heading);
+
+            string message = permissionDenied
+                ? "无法保存设置：权限不足。\n\n请关闭本程序后，右键选择“以管理员身份运行”重新启动磁盘清理器。\n\n本次在设置页所做的更改尚未保存。点击“恢复刚才的更改”可以撤销未保存的改动并继续使用软件；点击“取消”会留在设置页，本次更改仍保留在界面中。"
+                : "保存设置时发生错误，本次更改尚未保存。\n\n点击“恢复刚才的更改”可以撤销未保存的改动并继续使用软件；点击“取消”会留在设置页，本次更改仍保留在界面中。";
+            TextBlock body = Ui.Text(message, 13, "TextBrush", false);
+            body.LineHeight = 22;
+            body.Margin = new Thickness(0, 0, 0, 12);
+            root.Children.Add(body);
+
+            if (!string.IsNullOrWhiteSpace(detail))
+            {
+                TextBlock detailText = Ui.Text("错误详情：" + detail, 11.5, "MutedBrush", false);
+                detailText.LineHeight = 18;
+                detailText.Margin = new Thickness(0, 0, 0, 16);
+                root.Children.Add(detailText);
+            }
+
+            StackPanel buttons = new StackPanel();
+            buttons.Orientation = Orientation.Horizontal;
+            buttons.HorizontalAlignment = HorizontalAlignment.Right;
+            buttons.Margin = new Thickness(0, 6, 0, 0);
+
+            Button stayButton = Ui.Button("取消", "SecondaryButton", null);
+            stayButton.IsCancel = true;
+            stayButton.MinWidth = 88;
+            AutomationProperties.SetAutomationId(stayButton, "SettingsSaveFailure_StayButton");
+            stayButton.Click += delegate
+            {
+                Choice = SettingsSaveFailureChoice.Stay;
+                DialogResult = false;
+            };
+            buttons.Children.Add(stayButton);
+
+            if (permissionDenied)
+            {
+                Button restartButton = Ui.Button("以管理员身份重启", "SecondaryButton", null);
+                restartButton.MinWidth = 132;
+                restartButton.Margin = new Thickness(10, 0, 0, 0);
+                AutomationProperties.SetAutomationId(restartButton, "SettingsSaveFailure_RestartButton");
+                restartButton.Click += delegate
+                {
+                    Choice = SettingsSaveFailureChoice.RestartAsAdmin;
+                    DialogResult = true;
+                };
+                buttons.Children.Add(restartButton);
+            }
+
+            Button revertButton = Ui.Button("恢复刚才的更改", "PrimaryButton", null);
+            revertButton.IsDefault = true;
+            revertButton.MinWidth = 132;
+            revertButton.Margin = new Thickness(10, 0, 0, 0);
+            AutomationProperties.SetAutomationId(revertButton, "SettingsSaveFailure_RevertButton");
+            revertButton.Click += delegate
+            {
+                Choice = SettingsSaveFailureChoice.RevertUnsaved;
+                DialogResult = true;
+            };
+            buttons.Children.Add(revertButton);
 
             root.Children.Add(buttons);
             Content = root;

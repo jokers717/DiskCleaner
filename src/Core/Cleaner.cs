@@ -376,9 +376,10 @@ namespace DiskCleaner.Core
                 }
                 catch (Exception ex)
                 {
+                    string why = DirectDeleteHelper.IsInUseException(ex) ? DirectDeleteHelper.InUseMessage : ex.Message;
                     result.Failed++;
-                    result.AddFailure("直接删除失败: " + file.Path + " (" + ex.Message + ")");
-                    _log.Write("清理", file.Path, file.Size, "失败", "直接删除失败: " + ex.Message);
+                    result.AddFailure("直接删除失败（文件被程序占用或没有权限，仅报告未删除，不会结束任何进程）: " + file.Path + " (" + why + ")");
+                    _log.Write("清理", file.Path, file.Size, "失败", "直接删除失败: " + why);
                 }
             }
             if (!result.Canceled)

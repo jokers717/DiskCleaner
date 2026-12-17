@@ -8,8 +8,8 @@
 
 - 源码提交到 `main` 分支：`src/`、`docs/`、`README.md`、`.gitignore`。
 - 不提交构建产物和压缩包：`bin/`、`obj/`、`dist/`、`*.zip`、`*.pdb`、`*.log` 已在 `.gitignore` 中忽略。
-- 每个版本的发布包放在 GitHub 的 **Releases** 中，标签统一使用 `v版本号`，例如 `v0.5.2`。
-- GitHub 会移除发布资产文件名中的非 ASCII 字符（中文会被直接删掉），所以 Releases 资产名使用 `DiskCleaner-v0.5.2-win.zip`，显示标签（label）可保留中文名 `磁盘清理器-v0.5.2-win.zip`。本地 `dist\` 里的压缩包仍使用中文文件名。
+- 每个版本的发布包放在 GitHub 的 **Releases** 中，标签统一使用 `v版本号`，例如 `v0.5.3`。
+- GitHub 会移除发布资产文件名中的非 ASCII 字符（中文会被直接删掉），所以 Releases 资产名使用 `DiskCleaner-v0.5.3-win.zip`，显示标签（label）可保留中文名 `磁盘清理器-v0.5.3-win.zip`。本地 `dist\` 里的压缩包仍使用中文文件名。
 - 版本说明的唯一来源是 `src/App/release-notes.json`；`update.json` 用于应用内更新提示。
 
 ## 方式一：在 GitHub 网页发布（最简单）

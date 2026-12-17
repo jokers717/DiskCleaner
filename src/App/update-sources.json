@@ -1,24 +1,24 @@
 {
   "sources": [
     {
+      "id": "github-release",
+      "name": "GitHub Releases",
+      "type": "github_release",
+      "url": "https://github.com/jokers717/DiskCleaner",
+      "assetPattern": "*.zip",
+      "enabled": true,
+      "isDefault": true,
+      "notes": "从 GitHub 仓库的最新 Release 中读取文件名包含版本号的 zip 更新包。"
+    },
+    {
       "id": "quark-main",
-      "name": "夸克网盘（默认）",
+      "name": "夸克网盘",
       "type": "quark_share",
       "url": "https://pan.quark.cn/s/f812c106b17f",
       "assetPattern": "*.zip",
       "enabled": true,
-      "isDefault": true,
-      "notes": "把每个新版本的 zip 上传到这个分享文件夹即可。软件会自动取文件名里版本号最大的更新包。"
-    },
-    {
-      "id": "github-release",
-      "name": "GitHub Releases",
-      "type": "github_release",
-      "url": "https://github.com/OWNER/REPO",
-      "assetPattern": "*.zip",
-      "enabled": false,
       "isDefault": false,
-      "notes": "把 OWNER/REPO 换成自己的仓库，并把 enabled 改为 true；在 settings.ini 的 UpdateSource 填入 github-release 或对应链接即可切换。"
+      "notes": "备用更新源：把每个新版本的 zip 上传到这个分享文件夹即可。软件启动时会同时检测 GitHub 和夸克网盘，默认源可在设置页选择。"
     }
   ]
 }

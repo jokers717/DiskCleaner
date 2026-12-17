@@ -299,6 +299,7 @@ namespace DiskCleaner.Core
         {
             try
             {
+                UpdateService.EnsureTls12();
                 HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
                 request.Method = method;
                 request.UserAgent = userAgent;

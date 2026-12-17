@@ -94,6 +94,7 @@ namespace DiskCleaner.Core
     public static class UpdateSourceCatalog
     {
         public const string FileName = "update-sources.json";
+        public const string DefaultGitHubRepositoryUrl = "https://github.com/jokers717/DiskCleaner";
 
         public static List<UpdateSourceDefinition> Load(string appDirectory, out string error)
         {
@@ -123,14 +124,25 @@ namespace DiskCleaner.Core
             List<UpdateSourceDefinition> sources = new List<UpdateSourceDefinition>();
             sources.Add(new UpdateSourceDefinition
             {
+                Id = "github-release",
+                Name = "GitHub Releases",
+                Type = "github_release",
+                Url = DefaultGitHubRepositoryUrl,
+                AssetPattern = "*.zip",
+                Enabled = true,
+                IsDefault = true,
+                Notes = "从 GitHub 仓库的最新 Release 中获取更新包。"
+            });
+            sources.Add(new UpdateSourceDefinition
+            {
                 Id = "quark-main",
-                Name = "夸克网盘（默认）",
+                Name = "夸克网盘",
                 Type = "quark_share",
                 Url = QuarkShareClient.DefaultShareUrl,
                 AssetPattern = "*.zip",
                 Enabled = true,
-                IsDefault = true,
-                Notes = "夸克网盘分享目录中的最新版本。"
+                IsDefault = false,
+                Notes = "备用更新源：从夸克分享中读取最新版本的 zip 更新包。"
             });
             return sources;
         }
@@ -190,6 +202,18 @@ namespace DiskCleaner.Core
                 if (first == null) first = sources[i];
             }
             return first;
+        }
+
+        public static UpdateSourceDefinition FindEnabledByType(List<UpdateSourceDefinition> sources, string type)
+        {
+            if (sources == null) return null;
+            string normalized = NormalizeType(type);
+            for (int i = 0; i < sources.Count; i++)
+            {
+                if (!sources[i].Enabled) continue;
+                if (string.Equals(sources[i].Type, normalized, StringComparison.OrdinalIgnoreCase)) return sources[i];
+            }
+            return null;
         }
 
         public static string NormalizeType(string type)
@@ -359,6 +383,7 @@ namespace DiskCleaner.Core
             string json;
             try
             {
+                UpdateService.EnsureTls12();
                 HttpWebRequest request = (HttpWebRequest)WebRequest.Create(api);
                 request.Method = "GET";
                 request.UserAgent = UserAgent;
@@ -443,6 +468,54 @@ namespace DiskCleaner.Core
         private static string repoMatchSuccess(string url, string owner, string repo)
         {
             return "https://github.com/" + owner + "/" + repo + "/releases";
+        }
+    }
+
+    public static class UpdateCheckSelection
+    {
+        public static UpdateCheckResult SelectBest(IList<UpdateCheckResult> results, string preferredInput)
+        {
+            if (results == null) return null;
+            string preferred = (preferredInput ?? string.Empty).Trim();
+            UpdateCheckResult best = null;
+            Version bestVersion = null;
+            bool bestPreferred = false;
+            for (int i = 0; i < results.Count; i++)
+            {
+                UpdateCheckResult candidate = results[i];
+                if (candidate == null || candidate.Package == null || !candidate.Package.IsNewer) continue;
+                Version version = UpdateSourceResolver.NormalizeVersion(candidate.Package.Version);
+                bool isPreferred = IsPreferred(candidate, preferred);
+                if (best == null
+                    || version > bestVersion
+                    || (version == bestVersion && isPreferred && !bestPreferred))
+                {
+                    best = candidate;
+                    bestVersion = version;
+                    bestPreferred = isPreferred;
+                }
+            }
+            return best;
+        }
+
+        public static bool IsPreferred(UpdateCheckResult result, string preferredInput)
+        {
+            if (result == null) return false;
+            string preferred = (preferredInput ?? string.Empty).Trim();
+            if (preferred.Length == 0) return false;
+            UpdateSourceDefinition source = result.Source;
+            if (source != null)
+            {
+                if (string.Equals((source.Id ?? string.Empty).Trim(), preferred, StringComparison.OrdinalIgnoreCase)) return true;
+                if (string.Equals((source.Url ?? string.Empty).Trim(), preferred, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            if (string.Equals((result.Input ?? string.Empty).Trim(), preferred, StringComparison.OrdinalIgnoreCase)) return true;
+            if (result.Package != null)
+            {
+                if (string.Equals((result.Package.SourceId ?? string.Empty).Trim(), preferred, StringComparison.OrdinalIgnoreCase)) return true;
+                if (string.Equals((result.Package.SourceLink ?? string.Empty).Trim(), preferred, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
     }
 
