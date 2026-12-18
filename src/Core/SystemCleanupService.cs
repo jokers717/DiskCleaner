@@ -9,6 +9,7 @@ namespace DiskCleaner.Core
     {
         public const string HibernateAction = "hibernate_off";
         public const string RestorePointsAction = "restore_points";
+        public const string MemoryDumpAction = "windows_memory_dump";
 
         public static ScanSnapshot Scan(CleanupRule rule, CancellationToken token)
         {
@@ -16,7 +17,38 @@ namespace DiskCleaner.Core
             if (rule == null) return snapshot;
             if (rule.SystemAction == HibernateAction) return ScanHibernate(snapshot);
             if (rule.SystemAction == RestorePointsAction) return ScanRestorePoints(snapshot);
+            if (rule.SystemAction == MemoryDumpAction) return ScanMemoryDump(snapshot);
             snapshot.Error = "未知的系统清理动作。";
+            return snapshot;
+        }
+
+        private static ScanSnapshot ScanMemoryDump(ScanSnapshot snapshot)
+        {
+            string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "MEMORY.DMP");
+            try
+            {
+                if (!File.Exists(file)) return snapshot;
+                FileInfo info = new FileInfo(file);
+                long size = info.Length;
+                snapshot.Files.Add(new ScannedFile
+                {
+                    Path = file,
+                    Size = size,
+                    LastWriteTimeUtc = info.LastWriteTimeUtc,
+                    IsSelected = true
+                });
+                snapshot.Roots.Add(new RootSummary { Path = file, Bytes = size, FileCount = 1, Exists = true });
+                snapshot.Bytes = size;
+                snapshot.FileCount = 1;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                snapshot.Error = "读取内存转储文件需要管理员权限。";
+            }
+            catch (Exception ex)
+            {
+                snapshot.Error = "无法读取内存转储文件：" + ex.Message;
+            }
             return snapshot;
         }
 
@@ -153,6 +185,25 @@ namespace DiskCleaner.Core
                 {
                     result.Failed = 1;
                     result.AddFailure("删除系统还原点失败：" + (error ?? output ?? "系统拒绝操作，需要管理员权限"));
+                }
+                return result;
+            }
+            if (action == MemoryDumpAction)
+            {
+                string dump = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "MEMORY.DMP");
+                try
+                {
+                    if (!File.Exists(dump)) return result;
+                    long size = item.Bytes;
+                    try { size = new FileInfo(dump).Length; } catch { }
+                    File.Delete(dump);
+                    result.Deleted = 1;
+                    result.BytesFreed = size;
+                }
+                catch (Exception ex)
+                {
+                    result.Failed = 1;
+                    result.AddFailure("删除内存转储文件失败：" + ex.Message);
                 }
                 return result;
             }

@@ -9,6 +9,8 @@ namespace DiskCleaner.Core
         private readonly PathService _paths;
         private readonly WeChatQqRuleProvider _weChatProvider;
         private readonly AppJunkRuleProvider _appJunkProvider;
+        private readonly AppDataJunkRuleProvider _appDataProvider;
+        private readonly MachineJunkRuleProvider _machineProvider;
         private List<CleanupRule> _allRules;
 
         public RuleEngine(PathService paths)
@@ -16,6 +18,8 @@ namespace DiskCleaner.Core
             _paths = paths;
             _weChatProvider = new WeChatQqRuleProvider(paths);
             _appJunkProvider = new AppJunkRuleProvider(paths);
+            _appDataProvider = new AppDataJunkRuleProvider(paths);
+            _machineProvider = new MachineJunkRuleProvider(paths);
         }
 
         public List<CleanupRule> BuildAllRules()
@@ -36,56 +40,6 @@ namespace DiskCleaner.Core
             AddRuleIfTargets(rules, "temp", "临时文件", "清理超过 7 天的用户临时文件，正在使用、安装包和文档类文件会自动跳过。",
                 "系统", "\uE74D", "#31D6C4", RiskLevel.Safe, DeleteMode.Permanent, false, null, temp);
 
-            List<CleanupTarget> edge = new List<CleanupTarget>();
-            string edgeData = Path.Combine(_paths.LocalAppData, "Microsoft", "Edge", "User Data");
-            BuildChromiumTargets(edge, edgeData);
-            AddRuleIfTargets(rules, "edge", "Edge浏览器缓存", "清理 Edge 网页缓存、代码缓存与 GPU 缓存，不会退出账号或删除收藏夹。",
-                "浏览器", "\uE774", "#4DA3FF", RiskLevel.Safe, DeleteMode.Permanent, false, null, edge);
-
-            List<CleanupTarget> chrome = new List<CleanupTarget>();
-            string chromeData = Path.Combine(_paths.LocalAppData, "Google", "Chrome", "User Data");
-            BuildChromiumTargets(chrome, chromeData);
-            AddRuleIfTargets(rules, "chrome", "Chrome浏览器缓存", "清理 Chrome 网页缓存、代码缓存与 GPU 缓存，不会删除收藏夹或密码。",
-                "浏览器", "\uE774", "#FFB454", RiskLevel.Safe, DeleteMode.Permanent, false, null, chrome);
-
-            List<CleanupTarget> wps = new List<CleanupTarget>();
-            string wpsRoot = Path.Combine(_paths.RoamingAppData, "Kingsoft", "office6");
-            AddTargetIfExists(wps, Path.Combine(wpsRoot, "cache"));
-            AddTargetIfExists(wps, Path.Combine(wpsRoot, "clscache"));
-            AddTargetIfExists(wps, Path.Combine(wpsRoot, "mediacache"));
-            AddTargetIfExists(wps, Path.Combine(wpsRoot, "log"));
-            AddTargetIfExists(wps, Path.Combine(wpsRoot, "photo", "cache"));
-            AddTargetIfExists(wps, Path.Combine(wpsRoot, "pdf", "temp"));
-            AddTargetIfExists(wps, Path.Combine(wpsRoot, "wps-cdisk-cleaner", "cache"));
-            AddTargetIfExists(wps, Path.Combine(wpsRoot, "wps-cdisk-cleaner", "temp"));
-            AddTargetIfExists(wps, Path.Combine(wpsRoot, "wps-cdisk-cleaner", "userlog"));
-            AddRuleIfTargets(rules, "wps", "WPS缓存", "仅清理 WPS 缓存、缩略图缓存与日志，不碰 templates、备份和云文档；建议先退出 WPS。",
-                "WPS", "\uE7C3", "#FF8E5E", RiskLevel.Safe, DeleteMode.Permanent, false, null, wps);
-
-            List<CleanupTarget> lenovoStore = new List<CleanupTarget>();
-            string storeRoot = Path.Combine(_paths.LocalAppData, "Lenovo", "LeAppStore");
-            AddTargetIfExists(lenovoStore, Path.Combine(storeRoot, "LStoreSoftsCache"));
-            AddTargetIfExists(lenovoStore, Path.Combine(storeRoot, "MsgCache"));
-            AddTargetIfExists(lenovoStore, Path.Combine(storeRoot, "storecache"));
-            AddTargetIfExists(lenovoStore, Path.Combine(_paths.LocalAppData, "Lenovo", "LeAppStore_tempwork"), null, true, 1);
-            AddRuleIfTargets(rules, "lenovo_store", "联想应用商店缓存", "清理联想应用商店下载/页面缓存与一天前的临时文件，不影响已安装应用。",
-                "Lenovo", "\uE719", "#B18CFF", RiskLevel.Safe, DeleteMode.Permanent, false, null, lenovoStore);
-
-            List<CleanupTarget> lenovoBrowser = new List<CleanupTarget>();
-            BuildChromiumTargets(lenovoBrowser, Path.Combine(_paths.LocalAppData, "Lenovo", "SLBrowser", "User Data"));
-            AddRuleIfTargets(rules, "lenovo_browser", "联想浏览器缓存", "清理联想浏览器网页、代码与 GPU 缓存，不删除收藏夹、历史记录与账号。",
-                "Lenovo", "\uE774", "#4ADE80", RiskLevel.Safe, DeleteMode.Permanent, false, null, lenovoBrowser);
-
-            List<CleanupTarget> lenovoManager = new List<CleanupTarget>();
-            AddTargetIfExists(lenovoManager, Path.Combine(_paths.LocalAppData, "Lenovo", "devicecenter", "cefcache"));
-            AddRuleIfTargets(rules, "lenovo_manager", "联想电脑管家缓存", "清理联想电脑管家内置页面缓存，不影响驱动、防护与已安装应用。",
-                "Lenovo", "\uE713", "#8FA7C4", RiskLevel.Safe, DeleteMode.Permanent, false, null, lenovoManager);
-
-            List<CleanupTarget> steam = new List<CleanupTarget>();
-            AddTargetIfExists(steam, Path.Combine(_paths.LocalAppData, "Steam", "htmlcache"));
-            AddRuleIfTargets(rules, "steam", "Steam缓存", "清理 Steam 客户端内置网页缓存，不影响游戏文件、下载与账号。",
-                "Steam", "\uE7FC", "#4DA3FF", RiskLevel.Safe, DeleteMode.Permanent, false, null, steam);
-
             List<CleanupTarget> d3d = new List<CleanupTarget>();
             AddTargetIfExists(d3d, Path.Combine(_paths.LocalAppData, "D3DSCache"));
             AddRuleIfTargets(rules, "d3d", "DirectX缓存", "清理 DirectX 着色器缓存，显卡驱动会在需要时自动重建。",
@@ -101,14 +55,6 @@ namespace DiskCleaner.Core
             AddTargetIfExists(inet, Path.Combine(_paths.LocalAppData, "Microsoft", "Windows", "INetCache"));
             AddRuleIfTargets(rules, "inetcache", "Internet 缓存", "清理系统 Internet 缓存（INetCache），不影响已安装更新与系统文件。",
                 "系统", "\uE774", "#31D6C4", RiskLevel.Safe, DeleteMode.Permanent, false, null, inet);
-
-            List<CleanupTarget> netease = new List<CleanupTarget>();
-            string neteaseRoot = Path.Combine(_paths.LocalAppData, "Netease", "CloudMusic");
-            AddTargetIfExists(netease, Path.Combine(neteaseRoot, "Cache"));
-            AddTargetIfExists(netease, Path.Combine(neteaseRoot, "Temp"));
-            AddTargetIfExists(netease, Path.Combine(neteaseRoot, "TempD"));
-            AddRuleIfTargets(rules, "netease", "网易云音乐缓存（需确认）", "网易云音乐缓存可能包含离线播放内容或草稿，删除前可在确认窗口选择直接删除或备份后删除，请确认后清理。",
-                "网易云", "\uE8D6", "#FF6B7A", RiskLevel.Confirm, DeleteMode.Recycle, false, null, netease);
 
             string windowsDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             List<CleanupTarget> windowsTemp = new List<CleanupTarget>();
@@ -147,6 +93,9 @@ namespace DiskCleaner.Core
             rules.Add(BuildSystemRule("system_restore", "系统还原点与卷影副本", "删除 C 盘全部系统还原点和卷影副本。删除后无法通过还原点恢复系统，历史文件版本也会丢失，请谨慎操作。",
                 SystemCleanupService.RestorePointsAction, "\uE777", "#FF6B7A",
                 "高后果操作：将删除 C 盘所有系统还原点与卷影副本（vssadmin delete shadows /for=C: /all），删除后无法恢复旧还原点和历史版本。"));
+            rules.Add(BuildSystemRule("windows_memory_dump", "内存转储文件（需确认）", "删除 C:\\Windows\\MEMORY.DMP（系统崩溃时写入的完整内存转储）。文件通常很大并可能包含内存中的敏感信息；仅在文件存在时出现在扫描结果中，默认不勾选。",
+                SystemCleanupService.MemoryDumpAction, "\uE783", "#FFB454",
+                "高后果操作：将永久删除 C:\\Windows\\MEMORY.DMP。如果正在排查蓝屏或驱动崩溃问题，请先保留该转储文件。"));
 
             rules.AddRange(_weChatProvider.BuildRules());
             _allRules = rules;
@@ -181,6 +130,14 @@ namespace DiskCleaner.Core
             }
             if (letter == 'C') results.AddRange(_appJunkProvider.BuildRulesForDrive(letter));
             else results.AddRange(_appJunkProvider.BuildPerAppRulesForDrive(letter));
+            // 通用发现：按目录语义与结构识别任意软件的缓存/日志，不依赖本机软件清单。
+            if (letter == 'C') results.AddRange(_appDataProvider.BuildRules());
+            // 机器级 ProgramData 通用发现（同样按目录语义，不依赖厂商清单）及 Windows 可重建残留。
+            if (letter == 'C')
+            {
+                results.AddRange(_machineProvider.BuildRules());
+                results.AddRange(_machineProvider.BuildWindowsRules());
+            }
             // 疑似卸载残留：只对 C 盘 AppData 做保守推断，默认不勾选，提醒复核。
             if (letter == 'C') results.AddRange(new OrphanResidueRuleProvider(_paths).BuildForDrive(letter));
             return results;
@@ -288,39 +245,5 @@ namespace DiskCleaner.Core
             targets.Add(target);
         }
 
-        private static void BuildChromiumTargets(List<CleanupTarget> targets, string userDataRoot)
-        {
-            string root = PathService.NormalizePath(userDataRoot);
-            if (root.Length == 0 || !Directory.Exists(root)) return;
-            string[] topLevelCaches = new string[]
-            {
-                "ShaderCache", "GrShaderCache", "GraphiteDawnCache", "DawnGraphiteCache", "DawnWebGPUCache",
-                "component_crx_cache", "extensions_crx_cache"
-            };
-            for (int i = 0; i < topLevelCaches.Length; i++) AddTargetIfExists(targets, Path.Combine(root, topLevelCaches[i]));
-
-            string[] cacheFolders = new string[]
-            {
-                "Cache", "Code Cache", "GPUCache", "Media Cache", "Service Worker",
-                "GrShaderCache", "GraphiteDawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "DawnCache"
-            };
-            string[] profiles;
-            try { profiles = Directory.GetDirectories(root); }
-            catch { return; }
-            for (int p = 0; p < profiles.Length; p++)
-            {
-                string profile = profiles[p];
-                if (SafetyGuard.IsReparseOrPlaceholder(profile)) continue;
-                string profileName = Path.GetFileName(profile);
-                if (string.Equals(profileName, "Crashpad", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(profileName, "BrowserMetrics", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(profileName, "ShaderCache", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(profileName, "GrShaderCache", StringComparison.OrdinalIgnoreCase)) continue;
-                for (int c = 0; c < cacheFolders.Length; c++)
-                {
-                    AddTargetIfExists(targets, Path.Combine(profile, cacheFolders[c]));
-                }
-            }
-        }
     }
 }

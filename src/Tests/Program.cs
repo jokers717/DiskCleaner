@@ -32,6 +32,8 @@ namespace DiskCleaner.Tests
                 Run("AppJunkRuleProvider 应用日志、缓存与旧安装包", delegate { TestAppJunkRules(root); });
             Run("AppJunkRuleProvider 扩展目录与下载残留", delegate { TestAppJunkExtendedRules(root); });
             Run("AppJunkRuleProvider 非系统盘顶层目录", delegate { TestAppJunkTopLevelRules(root); });
+            Run("AppData 通用自动发现（不依赖软件名）", delegate { TestAppDataAutoRules(root); });
+            Run("机器级 ProgramData 通用发现与 Windows 残留规则", delegate { TestMachineJunkRules(root); });
             Run("更新残留识别与被占用文件只报告", delegate { TestUpdaterResidueAndFileLock(root); });
             Run("WeChatQqRuleProvider 规则", TestWeChatRules);
                 Run("UserAssist ROT13/TryParse", TestUserAssist);
@@ -496,6 +498,7 @@ namespace DiskCleaner.Tests
             string oldZip = Path.Combine(downloads, "old-archive.zip");
             string oldPart = Path.Combine(downloads, "old-download.part");
             string nestedZip = Path.Combine(nestedDownloads, "old-archive.zip");
+            string nestedToolExe = Path.Combine(downloads, "UnpackedTool", "bin", "tool.exe");
             string newZip = Path.Combine(downloads, "new-archive.zip");
             string newExe = Path.Combine(downloads, "new-setup.exe");
             DateTime old = DateTime.UtcNow.AddDays(-40);
@@ -515,6 +518,7 @@ namespace DiskCleaner.Tests
             WriteAgedFile(oldZip, "PK fake", old);
             WriteAgedFile(oldPart, "PK fake partial", old);
             WriteAgedFile(nestedZip, "PK fake nested", old);
+            WriteAgedFile(nestedToolExe, "MZ unpacked tool", old);
             WriteAgedFile(newZip, "PK new", DateTime.UtcNow);
             WriteAgedFile(newExe, "MZ new", DateTime.UtcNow);
 
@@ -565,8 +569,9 @@ namespace DiskCleaner.Tests
                 && ContainsPath(installerSnap.Files, oldPart)
                 && ContainsPath(installerSnap.Files, nestedZip)
                 && !ContainsPath(installerSnap.Files, newZip)
-                && !ContainsPath(installerSnap.Files, newExe),
-                "下载残留规则应扫描旧安装包、压缩包与未完成下载");
+                && !ContainsPath(installerSnap.Files, newExe)
+                && !ContainsPath(installerSnap.Files, nestedToolExe),
+                "下载残留规则只应扫描下载目录顶层的旧安装包/压缩包/未完成下载，不能把解压后的工具程序当旧安装包");
         }
 
         private static void TestAppJunkTopLevelRules(string root)
@@ -610,6 +615,179 @@ namespace DiskCleaner.Tests
             AssertTrue(!ContainsPath(cacheSnap.Files, weChatCache), "微信缓存应留给微信专清模块");
             AssertTrue(!ContainsPath(cacheSnap.Files, gameCache) && !ContainsPath(logSnap.Files, gamesLog),
                 "game/games 游戏目录不应作为应用容器被通用规则扫描");
+        }
+
+        private static void TestAppDataAutoRules(string root)
+        {
+            string testRoot = Path.Combine(root, "appdata-auto");
+            string local = Path.Combine(testRoot, "Local");
+            string roaming = Path.Combine(testRoot, "Roaming");
+            DateTime old = DateTime.UtcNow.AddDays(-40);
+            string profile = Path.Combine(local, "VendorX", "Browser", "User Data", "Default");
+            string cacheData = Path.Combine(profile, "Cache", "Cache_Data", "data_3");
+            string codeJs = Path.Combine(profile, "Code Cache", "js", "index");
+            string gpuData = Path.Combine(profile, "GPUCache", "data_0");
+            string swCache = Path.Combine(profile, "Service Worker", "CacheStorage", "abc");
+            string swScript = Path.Combine(profile, "Service Worker", "ScriptCache", "abc");
+            string localStorage = Path.Combine(profile, "Local Storage", "leveldb", "000003.ldb");
+            string cookies = Path.Combine(profile, "Network", "Cookies");
+            string dictionary = Path.Combine(profile, "Dictionaries", "en-US.bdic");
+            string swDatabase = Path.Combine(profile, "Service Worker", "Database", "000003.log");
+
+            string genericCache = Path.Combine(roaming, "AnyTool", "Cache");
+            string oldTmp = Path.Combine(genericCache, "old.tmp");
+            string cacheFont = Path.Combine(genericCache, "font.ttf");
+            string thumbnail = Path.Combine(genericCache, "thumb_photo.jpg");
+            string newTmp = Path.Combine(genericCache, "new.tmp");
+            string appLogs = Path.Combine(roaming, "AnyTool", "logs");
+            string oldLog = Path.Combine(appLogs, "old.log");
+            string oldText = Path.Combine(appLogs, "old.txt");
+            string updates = Path.Combine(local, "AnyTool", "updates");
+            string patch = Path.Combine(updates, "patch.exe");
+            string updateData = Path.Combine(updates, "data.tbox.gz");
+            string updaterReadme = Path.Combine(updates, "readme.txt");
+            string wechatLog = Path.Combine(roaming, "Tencent", "WeChat", "Cache", "old.log");
+            string topTemp = Path.Combine(local, "Temp", "old.tmp");
+
+            WriteAgedFile(cacheData, "cachedata", old);
+            WriteAgedFile(codeJs, "console.log(1);", old);
+            WriteAgedFile(gpuData, "gpu cache", old);
+            WriteAgedFile(swCache, "sw cache", old);
+            WriteAgedFile(swScript, "sw script", old);
+            WriteAgedFile(localStorage, "ldb", old);
+            WriteAgedFile(cookies, "cookies", old);
+            WriteAgedFile(dictionary, "BDic", old);
+            WriteAgedFile(swDatabase, "log", old);
+            WriteAgedFile(oldTmp, "tmp", old);
+            WriteAgedFile(cacheFont, "font", old);
+            WriteAgedFile(thumbnail, "thumb", old);
+            WriteAgedFile(newTmp, "tmp", DateTime.UtcNow);
+            WriteAgedFile(oldLog, "log", old);
+            WriteAgedFile(oldText, "text", old);
+            WriteAgedFile(patch, "MZ patch", old);
+            WriteAgedFile(updateData, "gz data", old);
+            WriteAgedFile(updaterReadme, "readme", old);
+            WriteAgedFile(wechatLog, "wechat cache must be skipped", old);
+            WriteAgedFile(topTemp, "top temp must be skipped", old);
+
+            AppDataJunkRuleProvider provider = new AppDataJunkRuleProvider(new PathService());
+            List<CleanupRule> rules = provider.BuildRules(new List<string> { local, roaming });
+            CleanupRule safeRule = FindRule(rules, "auto_appdata_safe");
+            CleanupRule otherRule = FindRule(rules, "auto_appdata_other");
+            CleanupRule updaterRule = FindRule(rules, "auto_appdata_updater");
+            AssertTrue(safeRule != null && safeRule.Risk == RiskLevel.Safe, "通用发现应生成自动发现安全规则");
+            AssertTrue(otherRule != null && otherRule.Risk == RiskLevel.Confirm && otherRule.DeleteMode == DeleteMode.Recycle,
+                "通用发现应把缓存中的其他文件列为需确认+备份清理");
+            AssertTrue(updaterRule != null && updaterRule.Risk == RiskLevel.Confirm, "通用发现应把更新下载残留列为需确认");
+
+            RuleScanner scanner = new RuleScanner();
+            ScanSnapshot safeSnap = scanner.Scan(safeRule, CancellationToken.None);
+            AssertTrue(ContainsPath(safeSnap.Files, cacheData) && ContainsPath(safeSnap.Files, codeJs)
+                && ContainsPath(safeSnap.Files, gpuData) && ContainsPath(safeSnap.Files, swCache)
+                && ContainsPath(safeSnap.Files, swScript),
+                "通用发现应按缓存目录结构识别任意软件的 Chromium 缓存（含无后缀文件）");
+            AssertTrue(ContainsPath(safeSnap.Files, oldTmp) && ContainsPath(safeSnap.Files, thumbnail)
+                && ContainsPath(safeSnap.Files, oldLog) && ContainsPath(safeSnap.Files, oldText),
+                "通用发现应识别普通 Cache/Temp/Log 目录中的旧垃圾后缀与日志");
+            AssertTrue(!ContainsPath(safeSnap.Files, localStorage) && !ContainsPath(safeSnap.Files, cookies)
+                && !ContainsPath(safeSnap.Files, dictionary) && !ContainsPath(safeSnap.Files, swDatabase),
+                "通用发现不能把 Local Storage、Network、Cookies、Dictionaries、Service Worker Database 当成垃圾");
+            AssertTrue(!ContainsPath(safeSnap.Files, cacheFont) && !ContainsPath(safeSnap.Files, newTmp),
+                "安全规则不应收录缓存里的字体或未满 7 天的新文件");
+            AssertTrue(!ContainsPath(safeSnap.Files, wechatLog) && !ContainsPath(safeSnap.Files, topTemp),
+                "Tencent 目录与顶层 Temp 不应由通用发现重复扫描");
+
+            ScanSnapshot otherSnap = scanner.Scan(otherRule, CancellationToken.None);
+            AssertTrue(ContainsPath(otherSnap.Files, cacheFont), "需确认规则应列出缓存目录里的字体供用户查看");
+            AssertTrue(!ContainsPath(otherSnap.Files, oldTmp) && !ContainsPath(otherSnap.Files, localStorage)
+                && !ContainsPath(otherSnap.Files, cookies) && !ContainsPath(otherSnap.Files, swDatabase)
+                && !ContainsPath(otherSnap.Files, dictionary),
+                "需确认规则只应包含缓存目录内不分类型的其余文件，不能扩展到持久数据目录");
+
+            ScanSnapshot updaterSnap = scanner.Scan(updaterRule, CancellationToken.None);
+            AssertTrue(ContainsPath(updaterSnap.Files, patch) && updaterSnap.FileCount == 1,
+                "通用更新残留规则只应收旧安装包，不收更新数据包 *.gz 或 readme.txt");
+            AssertTrue(!ContainsPath(updaterSnap.Files, updateData) && !ContainsPath(updaterSnap.Files, updaterReadme),
+                "更新数据包 *.tbox.gz 与说明文本不是安装包");
+        }
+
+        private static void TestMachineJunkRules(string root)
+        {
+            string testRoot = Path.Combine(root, "machine-auto");
+            string pd = Path.Combine(testRoot, "ProgramData");
+            DateTime old = DateTime.UtcNow.AddDays(-40);
+            string profile = Path.Combine(pd, "VendorA", "Browser", "User Data", "Default");
+            string cacheData = Path.Combine(profile, "Cache", "Cache_Data", "data_3");
+            string codeJs = Path.Combine(profile, "Code Cache", "js", "index");
+            string gpuData = Path.Combine(profile, "GPUCache", "data_0");
+            string localStorage = Path.Combine(profile, "Local Storage", "leveldb", "000003.ldb");
+            string genericCache = Path.Combine(pd, "VendorB", "Tool", "Cache");
+            string oldTmp = Path.Combine(genericCache, "old.tmp");
+            string cacheFont = Path.Combine(genericCache, "font.ttf");
+            string newTmp = Path.Combine(genericCache, "new.tmp");
+            string appLogs = Path.Combine(pd, "VendorB", "Tool", "logs");
+            string oldLog = Path.Combine(appLogs, "old.log");
+            string updates = Path.Combine(pd, "VendorC", "Tool", "updates");
+            string patch = Path.Combine(updates, "patch.exe");
+            string updateData = Path.Combine(updates, "data.tbox.gz");
+            string microsoftLog = Path.Combine(pd, "Microsoft", "Windows", "System", "cache", "old.log");
+            string packageCache = Path.Combine(pd, "Package Cache", "VendorX", "old.cache");
+
+            WriteAgedFile(cacheData, "cachedata", old);
+            WriteAgedFile(codeJs, "console.log(1);", old);
+            WriteAgedFile(gpuData, "gpu cache", old);
+            WriteAgedFile(localStorage, "ldb", old);
+            WriteAgedFile(oldTmp, "tmp", old);
+            WriteAgedFile(cacheFont, "font", old);
+            WriteAgedFile(newTmp, "tmp", DateTime.UtcNow);
+            WriteAgedFile(oldLog, "log", old);
+            WriteAgedFile(patch, "MZ patch", old);
+            WriteAgedFile(updateData, "gz data", old);
+            WriteAgedFile(microsoftLog, "must be skipped", old);
+            WriteAgedFile(packageCache, "must be skipped", old);
+
+            MachineJunkRuleProvider provider = new MachineJunkRuleProvider(new PathService());
+            List<CleanupRule> rules = provider.BuildRules(new List<string> { pd });
+            CleanupRule safeRule = FindRule(rules, "auto_programdata_safe");
+            CleanupRule otherRule = FindRule(rules, "auto_programdata_other");
+            CleanupRule updaterRule = FindRule(rules, "auto_programdata_updater");
+            AssertTrue(safeRule != null && safeRule.Risk == RiskLevel.Safe, "ProgramData 通用发现应生成安全规则");
+            AssertTrue(otherRule != null && otherRule.Risk == RiskLevel.Confirm && otherRule.DeleteMode == DeleteMode.Recycle,
+                "ProgramData 缓存中的其他文件应需确认并备份");
+            AssertTrue(updaterRule != null && updaterRule.Risk == RiskLevel.Confirm, "ProgramData 更新残留应需确认");
+
+            RuleScanner scanner = new RuleScanner();
+            ScanSnapshot safeSnap = scanner.Scan(safeRule, CancellationToken.None);
+            AssertTrue(ContainsPath(safeSnap.Files, cacheData) && ContainsPath(safeSnap.Files, codeJs)
+                && ContainsPath(safeSnap.Files, gpuData) && ContainsPath(safeSnap.Files, oldTmp) && ContainsPath(safeSnap.Files, oldLog),
+                "ProgramData 通用规则应按目录结构识别 Chromium 缓存与常见缓存后缀");
+            AssertTrue(!ContainsPath(safeSnap.Files, localStorage) && !ContainsPath(safeSnap.Files, cacheFont)
+                && !ContainsPath(safeSnap.Files, newTmp) && !ContainsPath(safeSnap.Files, microsoftLog)
+                && !ContainsPath(safeSnap.Files, packageCache),
+                "ProgramData 安全规则不能收持久数据、字体、新文件或 Microsoft/Package Cache");
+            ScanSnapshot otherSnap = scanner.Scan(otherRule, CancellationToken.None);
+            AssertTrue(ContainsPath(otherSnap.Files, cacheFont) && !ContainsPath(otherSnap.Files, localStorage),
+                "ProgramData 需确认规则应列出缓存里的其他文件，但不扩展到持久数据");
+            ScanSnapshot updaterSnap = scanner.Scan(updaterRule, CancellationToken.None);
+            AssertTrue(ContainsPath(updaterSnap.Files, patch) && updaterSnap.FileCount == 1 && !ContainsPath(updaterSnap.Files, updateData),
+                "ProgramData 更新残留只应收旧安装包，不收更新数据包");
+
+            AssertTrue(SafetyGuard.IsDangerousRoot("C:\\ProgramData"), "ProgramData 根必须始终受保护");
+            AssertTrue(SafetyGuard.IsDangerousRoot("C:\\ProgramData\\VendorX"), "ProgramData 厂商顶层目录必须受保护");
+            AssertTrue(!SafetyGuard.IsDangerousRoot("C:\\ProgramData\\VendorX\\Tool\\logs"), "ProgramData 下语义日志目录应可作清理根");
+            AssertTrue(!SafetyGuard.IsDangerousRoot("C:\\ProgramData\\Microsoft\\Windows\\WER\\ReportArchive"), "机器级 WER 目录应可作清理根");
+            AssertTrue(SafetyGuard.IsDangerousRoot("C:\\ProgramData\\VendorX\\Tool\\data"), "ProgramData 下普通数据目录必须受保护");
+            AssertTrue(!SafetyGuard.IsDangerousRoot("C:\\Windows\\Prefetch") && !SafetyGuard.IsDangerousRoot("C:\\Windows\\LiveKernelReports"),
+                "Windows Prefetch/LiveKernelReports 应可作清理根");
+            AssertTrue(!SafetyGuard.IsDangerousRoot("C:\\Windows\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization"),
+                "传递优化服务缓存应可作清理根");
+            AssertTrue(SafetyGuard.IsDangerousRoot("C:\\Windows\\System32"), "Windows System32 必须受保护");
+
+            List<CleanupRule> windowsRules = provider.BuildWindowsRules();
+            AssertTrue(windowsRules != null, "Windows 残留规则列表不能为空引用");
+            RuleEngine engine = new RuleEngine(new PathService());
+            AssertTrue(FindRule(engine.BuildRulesForDrive('C'), "windows_memory_dump") != null, "C 盘应包含内存转储系统规则");
+            AssertTrue(FindRule(engine.BuildRulesForDrive('D'), "windows_memory_dump") == null, "Windows 专用规则只应出现在 C 盘");
         }
 
         private static void TestDefragService()

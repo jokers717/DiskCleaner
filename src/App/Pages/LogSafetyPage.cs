@@ -23,7 +23,7 @@ namespace DiskCleaner.App
             StackPanel safety = new StackPanel();
             safety.Children.Add(Ui.SectionHeader("安全边界", "清理默认遵循保守策略；不满足条件的文件会被跳过并记录，而不是强行删除。"));
             safety.Children.Add(SafetyItem("只从规则目标内清理",
-                "清理根目录来自内置规则。磁盘根目录、Windows、Program Files、ProgramData、系统还原和回收站自身等位置不会被当作普通清理根；用户文档、桌面、图片等受保护目录不会被整目录删除。"));
+                "清理根目录来自内置规则。磁盘根目录、Windows、Program Files、ProgramData 根目录及未列入白名单的系统子目录、系统还原和回收站自身等位置不会被当作普通清理根；用户文档、桌面、图片等受保护目录不会被整目录删除。"));
             safety.Children.Add(SafetyItem("不跟随链接，不碰系统文件",
                 "扫描和删除都会跳过符号链接、目录联接、云占位文件，以及 pagefile.sys、hiberfil.sys、swapfile.sys、bootmgr 等系统文件。"));
             safety.Children.Add(SafetyItem("C 盘规则单独设计并强制确认",
@@ -36,6 +36,12 @@ namespace DiskCleaner.App
                 "缓存目录里不属于上述后缀的图片、音视频、文档、字体、模型、着色器和未知文件不会被悄悄丢掉，也不会被自动当成垃圾：它们会出现在“<应用名> 缓存中的其他文件（需确认）”（或“缓存中的其他文件（需确认）”、“磁盘根目录缓存中的其他文件（需确认）”）规则里，默认不勾选。点“查看文件”可按文件夹展开确认用途，再自行勾选需要清理的部分（可单独勾选文件）。这类候选项同样要求超过 7 天，清理时默认“备份后删除”，备份失败不会删除原文件。缩略图可被系统或应用自动重建，所以列入默认勾选的推荐清理；普通图片不属于缩略图，只作为需确认候选。"));
             safety.Children.Add(SafetyItem("扫描规则补充：游戏目录不扫，传递优化缓存单列安全规则",
                 "扫描规则补充：① 非 C 盘顶层目录扫描跳过 game、games 整个游戏目录以及名称属于常见游戏平台或游戏数据的目录（如 Steam、SteamApps、Epic Games、WeGame、Battle.net、Minecraft、我的世界、游戏、游戏目录、游戏数据、游戏文件、游戏存档等）；游戏目录里的引擎资源、更新包和反作弊数据不能按普通应用缓存扫描；SteamLibrary、OneDrive、WindowsApps、XboxGames、$Recycle.Bin、System Volume Information 等仍不纳入通用规则。② 对剪映、微信等应用：只把常见缓存/日志后缀和 *thumb* 缩略图列为默认勾选；Cache 里的 .png、.ttf、.json、.ldb 等资源、字体或代码缓存只进“需确认”规则，不默认勾选。③ 磁盘根目录 DeliveryOptimization\\Cache 单独列为“Windows 传递优化缓存”安全规则：content.bin、content.phf 等并非 .tmp/.cache 后缀，原白名单匹配不到；该目录整体是 Windows 更新传递用的可重建缓存，超过 7 天的可安全清理（删后系统按需重新下载）。④ 回收站仍必须由用户手动确认并输入确认文字，绝不自动清空；下载目录中的安装包只作为 30 天以上“需确认”候选。"));
+            safety.Children.Add(SafetyItem("通用 AppData 识别：按目录语义与结构，不依赖软件名",
+                "普通磁盘清理的 C 盘规则不再按本机安装过的软件名逐条列出，而是对当前用户 AppData（Local / Roaming / LocalLow）做有界只读遍历：Chromium/Electron 内核的 Cache_Data、Code Cache、GPUCache、ShaderCache、GrShaderCache、GraphiteDawnCache、DawnGraphiteCache、DawnWebGPUCache、DawnCache、Media Cache、Service Worker\\CacheStorage、ScriptCache、component_crx_cache、extensions_crx_cache 是纯缓存目录，归入“自动发现：应用缓存与日志”默认勾选；其它 Cache/Temp/Log/Crashpad 等目录只默认勾选超过 7 天的旧日志、崩溃转储、缩略图和 .tmp/.temp/.cache/.log/.old/.bak/.dmp/.mdmp/.etl 等明确垃圾后缀，同目录的其余旧文件（图片、音视频、文档、字体、模型、程序、未知文件等）只进入“自动发现：缓存中的其他文件（需确认）”，默认不勾选，清理默认使用备份后删除；名字属于更新器的目录只把超过 2 天的安装包、补丁、未完成下载列入“自动发现：更新下载残留（需确认）”，不把更新数据包当垃圾。Local Storage、Session Storage、Network、Cookies、密码、收藏夹、数据库、微信/QQ 聊天数据不纳入。判断依据是目录作用、文件后缀和内核缓存结构，不是软件名单；换一台电脑、换一个用户名同样适用。"));
+            safety.Children.Add(SafetyItem("机器级通用垃圾识别与 Windows 残留（仅 C 盘）",
+                "同样的目录语义与结构判断也用于 C:\\ProgramData 下任意厂商目录（不对 Microsoft、Package Cache、Windows Defender 等系统/安装器目录整树下探）：Chromium 纯缓存目录整目录安全；Cache/Temp/Log 目录只默认勾选 7 天以上的垃圾后缀，其余旧文件进入“需确认”；更新器目录只收 2 天以上的安装包。对应“自动发现：机器级应用缓存与日志 / 缓存中的其他文件（需确认）/ 更新下载残留（需确认）”。"
+                + " Windows 固定残留按风险分级：C:\\Windows\\Prefetch 的 *.pf 预读缓存（7 天以上，安全，自动重建）、C:\\Windows\\LiveKernelReports 的 *.dmp 内核转储（需确认）、C:\\ProgramData\\Microsoft\\Windows\\WER 下 7 天以上的机器级错误报告（需确认）、C:\\Windows\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization 的传递优化服务缓存（安全，可重建），以及 C:\\Windows\\MEMORY.DMP 完整内存转储（需确认，默认不勾选）。"
+                + " Windows.old、WinSxS、SoftwareDistribution 外的系统组件目录不提供手删规则：请用 Windows 设置→系统→存储→临时文件或“磁盘清理（cleanmgr）/DISM”维护，不要手动删除。"));
             safety.Children.Add(SafetyItem("存档、浏览器隐私与云同步数据始终保护",
                 "参考 dsh-disk-cleanup 的删除思路，以下内容无论在哪条规则里、即使规则允许了“其他文件”或“安装包”也不会被清理：用户存档文件（.sav、.save、.srm、.sl2 等）和存档目录（save、saves、savedata、Saved Games、存档、游戏存档等）；浏览器隐私与凭据文件（Cookies、Login Data、History、Web Data、wallet.dat、.env、.pem、.kdbx、.pfx、.ovpn 等）；OneDrive、Dropbox、Google Drive、iCloud Drive、坚果云等云同步目录。扫描遇到存档目录或云同步目录时不再向下递归。"));
             safety.Children.Add(SafetyItem("疑似卸载残留（需复核）",

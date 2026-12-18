@@ -19,7 +19,30 @@ namespace DiskCleaner.Core
         // 只允许这些明确的 Windows 子目录作为清理根；C:\Windows 本身和其余子目录仍然禁止。
         private static readonly string[] AllowedWindowsCleanupRelative = new string[]
         {
-            "temp", "logs", "minidump", "softwaredistribution\\download", "softwaredistribution\\logs"
+            "temp", "logs", "minidump", "softwaredistribution\\download", "softwaredistribution\\logs",
+            "prefetch", "livekernelreports",
+            "serviceprofiles\\networkservice\\appdata\\local\\microsoft\\windows\\deliveryoptimization"
+        };
+
+        // ProgramData 只允许明确的机器级 WER 报告目录；其余只允许“目录语义名”匹配的垃圾目录，
+        // 并且至少要位于厂商子目录之下（不能把 ProgramData 顶层厂商目录本身当清理根）。
+        private static readonly string[] AllowedProgramDataExplicitRelative = new string[]
+        {
+            "microsoft\\windows\\wer\\reportarchive", "microsoft\\windows\\wer\\reportqueue",
+            "microsoft\\windows\\wer\\temp"
+        };
+
+        private static readonly string[] AllowedProgramDataSemanticLeafNames = new string[]
+        {
+            "cache", "caches", "cache2", "cache data", "cacheddata", "cache-data", "disk cache",
+            "crashpad", "temp", "tmp", "临时", "临时文件", "缓存",
+            "thumbnailcache", "thumbnail cache", "thumbnail_cache", "thumbnails", "thumbcache", "thumbs", "缩略图", "缩略图缓存",
+            "log", "logs", "logfile", "logfiles", "crash", "crashdumps", "crash dump",
+            "crash reports", "crashreports", "dumps", "dumpfiles", "userlog", "debug logs",
+            "debuglogs", "error logs", "errorlogs", "trace", "traces", "日志",
+            "gpucache", "shadercache", "grshadercache", "graphitedawncache", "dawngraphitecache",
+            "dawnwebgpucache", "dawncache", "media cache", "component_crx_cache", "extensions_crx_cache",
+            "cachestorage", "scriptcache", "code cache"
         };
 
         private static readonly string[] BlockedFileNames = new string[]
@@ -143,6 +166,16 @@ namespace DiskCleaner.Core
                 }
                 return true;
             }
+            if (string.Equals(firstSegment, "programdata", StringComparison.OrdinalIgnoreCase))
+            {
+                string programData = PathService.NormalizePath(
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData));
+                if (programData.Length > 0 && PathService.IsSameOrUnder(normalized, programData) &&
+                    normalized.Length > programData.Length &&
+                    IsAllowedProgramDataCleanupRelative(normalized.Substring(programData.Length).TrimStart('\\')))
+                    return false;
+                return true;
+            }
             for (int i = 0; i < ForbiddenTopNames.Length; i++)
             {
                 if (string.Equals(firstSegment, ForbiddenTopNames[i], StringComparison.OrdinalIgnoreCase)) return true;
@@ -157,6 +190,26 @@ namespace DiskCleaner.Core
                 if (PathService.IsSameOrUnder(protectedFolder, normalized)) return true;
             }
             return false;
+        }
+
+        private static bool IsAllowedProgramDataCleanupRelative(string relative)
+        {
+            if (string.IsNullOrEmpty(relative)) return false;
+            for (int i = 0; i < AllowedProgramDataExplicitRelative.Length; i++)
+            {
+                if (string.Equals(relative, AllowedProgramDataExplicitRelative[i], StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            string[] parts = relative.Split('\\');
+            // 至少两级：顶层厂商目录本身不能被当成垃圾根（即使名字叫 Cache）。
+            if (parts.Length < 2) return false;
+            string leaf = parts[parts.Length - 1];
+            for (int i = 0; i < AllowedProgramDataSemanticLeafNames.Length; i++)
+            {
+                if (string.Equals(leaf, AllowedProgramDataSemanticLeafNames[i], StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return AppJunkRuleProvider.IsUpdaterDirectoryName(leaf);
         }
 
         public static bool IsSafeCleanupRoot(string root)

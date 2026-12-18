@@ -76,8 +76,7 @@ namespace DiskCleaner.Core
         {
             "*.exe", "*.msi", "*.msix", "*.msixbundle", "*.appx", "*.appxbundle",
             "*.msp", "*.msu", "*.iso", "*.img", "*.cab",
-            "*.zip", "*.rar", "*.7z", "*.tar", "*.gz", "*.bz2", "*.xz",
-            "*.tgz", "*.tbz2", "*.txz",
+            "*.zip", "*.rar", "*.7z", "*.tar",
             "*.part", "*.crdownload", "*.downloading", "*.quarkdownload",
             "*.xltd", "*.td", "*.aria2", "*.bc!", "*.!qB", "*.tmp"
         };
@@ -240,7 +239,9 @@ namespace DiskCleaner.Core
             {
                 for (int i = 0; i < installerDirectories.Count; i++)
                 {
-                    AddDirectoryTarget(installers, installerDirectories[i], "旧安装包", InstallerPatterns, true, 30, false, true);
+                    // 只认下载目录顶层的安装包/压缩包，不进入解压后的工具、驱动或游戏子目录
+                    // （例如 DirectX 修复工具的 Data\C\*.exe、驱动包的 Setup 文件不是“旧安装包”）。
+                    AddDirectoryTarget(installers, installerDirectories[i], "旧安装包", InstallerPatterns, false, 30, false, true);
                 }
             }
             if (installers.Count > 0)
@@ -529,12 +530,13 @@ namespace DiskCleaner.Core
             List<CleanupTarget> installers = new List<CleanupTarget>();
             for (int i = 0; i < downloads.Count; i++)
             {
-                AddDirectoryTarget(installers, downloads[i], "旧安装包", InstallerPatterns, true, 30, false, true);
+                // 只认下载目录顶层的安装包/压缩包，不进入解压后的工具、驱动或游戏子目录。
+                AddDirectoryTarget(installers, downloads[i], "旧安装包", InstallerPatterns, false, 30, false, true);
             }
             if (installers.Count > 0)
             {
                 rules.Add(MakeRule("old_installers_" + letter, "旧安装包、压缩包与下载残留（需确认）",
-                    "扫描下载目录、应用商店下载目录和 Drivers 中超过 30 天的旧安装包、压缩包与未完成的下载文件（exe/msi/zip/rar/7z/iso/part 等）。默认不勾选，清理前可在确认窗口选择直接删除或备份后删除。",
+                    "扫描下载目录、应用商店下载目录和 Drivers 顶层超过 30 天的旧安装包、压缩包与未完成的下载文件（exe/msi/zip/rar/7z/iso/part 等；不进入解压后的工具、驱动子目录）。默认不勾选，清理前可在确认窗口选择直接删除或备份后删除。",
                     "下载残留", "\uE896", "#FFB454", RiskLevel.Confirm, DeleteMode.Recycle, false, null, installers, false, true));
             }
             return rules;
