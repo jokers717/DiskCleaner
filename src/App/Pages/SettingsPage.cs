@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -21,9 +20,6 @@ namespace DiskCleaner.App
         private readonly List<RadioButton> _largeRadios = new List<RadioButton>();
         private readonly List<RadioButton> _dupRadios = new List<RadioButton>();
         private readonly List<RadioButton> _selectionRadios = new List<RadioButton>();
-        private readonly List<RadioButton> _deleteRadios = new List<RadioButton>();
-        private readonly TextBlock _backupPathText = Ui.Text("", 12.5, "TextBrush", true);
-        private readonly TextBox _retentionBox = new TextBox();
         private readonly TextBlock _updateStatus = Ui.Text("", 12, "MutedBrush", false);
         private readonly CheckBox _autoCheckUpdates = new CheckBox();
         private readonly List<RadioButton> _themeRadios = new List<RadioButton>();
@@ -66,7 +62,6 @@ namespace DiskCleaner.App
             page.Children.Add(BuildAppearanceCard());
             page.Children.Add(BuildAdminCard());
             page.Children.Add(BuildSelectionCard());
-            page.Children.Add(BuildBackupCard());
             page.Children.Add(BuildScanCard());
             page.Children.Add(BuildThresholdCard());
             page.Children.Add(BuildUpdateCard());
@@ -471,63 +466,6 @@ namespace DiskCleaner.App
             return card;
         }
 
-        private FrameworkElement BuildBackupCard()
-        {
-            StackPanel panel = new StackPanel();
-            panel.Children.Add(Ui.SectionHeader("清理备份", "选择删除方式：直接删除不会创建备份，删除后无法恢复；备份后删除会先复制到磁盘清理器备份文件夹，并保留原始相对路径清单。备份目录按磁盘分别存放，默认保留 30 天后自动清理过期批次。"));
-            panel.Children.Add(Ui.Text("默认删除方式", 12.5, "MutedBrush", false));
-            WrapPanel deleteRow = new WrapPanel();
-            deleteRow.Margin = new Thickness(0, 7, 0, 12);
-            AddDeleteStrategyPill(deleteRow, DeleteStrategy.Direct, "直接删除");
-            AddDeleteStrategyPill(deleteRow, DeleteStrategy.Backup, "备份后删除");
-            panel.Children.Add(deleteRow);
-            panel.Children.Add(Ui.Text("当前备份目录", 12.5, "MutedBrush", false));
-            _backupPathText.Margin = new Thickness(0, 5, 0, 8);
-            _backupPathText.TextWrapping = TextWrapping.Wrap;
-            panel.Children.Add(_backupPathText);
-
-            StackPanel pathButtons = new StackPanel();
-            pathButtons.Orientation = Orientation.Horizontal;
-            pathButtons.Margin = new Thickness(0, 0, 0, 12);
-            Button changeBackup = Ui.Button("更改备份目录", "SecondaryButton", OnChangeBackupClick);
-            pathButtons.Children.Add(changeBackup);
-            Button resetBackup = Ui.Button("恢复默认备份位置", "SecondaryButton", OnResetBackupClick);
-            resetBackup.Margin = new Thickness(8, 0, 0, 0);
-            resetBackup.ToolTip = "恢复为软件安装目录下的 Backup 文件夹，并把现有备份迁移过去";
-            pathButtons.Children.Add(resetBackup);
-            Button openBackup = Ui.Button("打开备份目录", "SecondaryButton", OnOpenBackupClick);
-            openBackup.Margin = new Thickness(8, 0, 0, 0);
-            pathButtons.Children.Add(openBackup);
-            Button purgeBackup = Ui.Button("清理过期备份", "SecondaryButton", OnPurgeBackupClick);
-            purgeBackup.Margin = new Thickness(8, 0, 0, 0);
-            pathButtons.Children.Add(purgeBackup);
-            panel.Children.Add(pathButtons);
-
-            StackPanel retentionRow = new StackPanel();
-            retentionRow.Orientation = Orientation.Horizontal;
-            TextBlock retentionLabel = Ui.Text("备份保留天数（1–3650）", 12.5, "MutedBrush", false);
-            retentionLabel.VerticalAlignment = VerticalAlignment.Center;
-            retentionRow.Children.Add(retentionLabel);
-            _retentionBox.Width = 76;
-            _retentionBox.Margin = new Thickness(10, 0, 0, 0);
-            _retentionBox.VerticalContentAlignment = VerticalAlignment.Center;
-            retentionRow.Children.Add(_retentionBox);
-            TextBlock retentionHint = Ui.Text(" 超过保留时间的备份批次会在程序启动或离开设置页自动保存时清理。", 11.5, "MutedBrush", false);
-            retentionHint.VerticalAlignment = VerticalAlignment.Center;
-            retentionRow.Children.Add(retentionHint);
-            panel.Children.Add(retentionRow);
-
-            TextBlock note = Ui.Text(
-                "更改备份目录时会把旧目录中的备份迁移到新目录，并删除旧目录中由本程序创建的备份文件夹和空目录；修改前请确保新目录位于本机固定磁盘上。",
-                11.5, "MutedBrush", false);
-            note.Margin = new Thickness(0, 10, 0, 0);
-            note.TextWrapping = TextWrapping.Wrap;
-            panel.Children.Add(note);
-            Border card = Ui.Card(panel, 18);
-            card.Margin = new Thickness(0, 0, 0, 18);
-            return card;
-        }
-
         private FrameworkElement BuildScanCard()
         {
             StackPanel panel = new StackPanel();
@@ -742,18 +680,6 @@ namespace DiskCleaner.App
             _selectionRadios.Add(radio);
         }
 
-        private void AddDeleteStrategyPill(WrapPanel panel, DeleteStrategy value, string label)
-        {
-            RadioButton radio = new RadioButton();
-            Style style = Ui.Style("PillRadio");
-            if (style != null) radio.Style = style;
-            radio.GroupName = "settingsDeleteStrategy";
-            radio.Content = label;
-            radio.Tag = value;
-            panel.Children.Add(radio);
-            _deleteRadios.Add(radio);
-        }
-
         private void LoadControlsFromSettings()
         {
             _appearanceLoading = true;
@@ -779,12 +705,6 @@ namespace DiskCleaner.App
                 {
                     if ((SelectionPolicy)_selectionRadios[i].Tag == AppSettings.DefaultSelectionMode) _selectionRadios[i].IsChecked = true;
                 }
-                for (int i = 0; i < _deleteRadios.Count; i++)
-                {
-                    if ((DeleteStrategy)_deleteRadios[i].Tag == AppSettings.DefaultDeleteStrategy) _deleteRadios[i].IsChecked = true;
-                }
-                _backupPathText.Text = AppSettings.BackupDirectory;
-                _retentionBox.Text = AppSettings.BackupRetentionDays.ToString(CultureInfo.InvariantCulture);
                 _autoCheckUpdates.IsChecked = AppSettings.AutoCheckUpdates;
                 LoadUpdateSourceSelection();
                 UpdateAppearanceDisplay();
@@ -812,10 +732,6 @@ namespace DiskCleaner.App
             for (int i = 0; i < _selectionRadios.Count; i++)
             {
                 if (_selectionRadios[i].IsChecked == true) AppSettings.DefaultSelectionMode = (SelectionPolicy)_selectionRadios[i].Tag;
-            }
-            for (int i = 0; i < _deleteRadios.Count; i++)
-            {
-                if (_deleteRadios[i].IsChecked == true) AppSettings.DefaultDeleteStrategy = (DeleteStrategy)_deleteRadios[i].Tag;
             }
             AppSettings.BackupDirectory = _services.Backup.Root;
             for (int i = 0; i < _updateSourceRadios.Count; i++)
@@ -958,17 +874,6 @@ namespace DiskCleaner.App
         public bool SaveSettingsOnLeave()
         {
             if (_restartRequested) return true;
-            int retentionDays;
-            if (!int.TryParse(_retentionBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out retentionDays)
-                || retentionDays < 1 || retentionDays > 3650)
-            {
-                AppDialogs.Error(Window.GetWindow(this), "无法保存设置",
-                    "备份保留天数必须是 1 到 3650 之间的整数。请修改后再离开设置页面。");
-                _retentionBox.Focus();
-                _retentionBox.SelectAll();
-                return false;
-            }
-            AppSettings.BackupRetentionDays = retentionDays;
             ReadControlsToSettings();
             string error;
             SettingsSaveErrorKind kind;
@@ -976,7 +881,6 @@ namespace DiskCleaner.App
             {
                 if (HandleSettingsSaveFailure(error, kind == SettingsSaveErrorKind.AccessDenied))
                 {
-                    // 已恢复为上次保存的设置，允许继续离开设置页或关闭窗口。
                     return true;
                 }
                 return false;
@@ -997,18 +901,12 @@ namespace DiskCleaner.App
         public void PrepareForElevatedRestart()
         {
             if (_restartRequested) return;
-            int retentionDays;
-            if (int.TryParse(_retentionBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out retentionDays)
-                && retentionDays >= 1 && retentionDays <= 3650)
+            ReadControlsToSettings();
+            string error;
+            SettingsSaveErrorKind kind;
+            if (AppSettings.Save(out error, out kind))
             {
-                AppSettings.BackupRetentionDays = retentionDays;
-                ReadControlsToSettings();
-                string error;
-                SettingsSaveErrorKind kind;
-                if (AppSettings.Save(out error, out kind))
-                {
-                    OnSettingsSaved();
-                }
+                OnSettingsSaved();
             }
             _restartRequested = true;
         }
@@ -1056,100 +954,6 @@ namespace DiskCleaner.App
             LoadControlsFromSettings();
             ThemeManager.Apply();
             AppDialogs.Info(Window.GetWindow(this), "恢复默认设置", "已恢复默认设置并保存。");
-        }
-
-        private void OnChangeBackupClick(object sender, RoutedEventArgs e)
-        {
-            using (System.Windows.Forms.FolderBrowserDialog dialog = new System.Windows.Forms.FolderBrowserDialog())
-            {
-                dialog.Description = "选择磁盘清理器备份目录（将自动迁移旧备份）";
-                dialog.ShowNewFolderButton = true;
-                if (System.IO.Directory.Exists(AppSettings.BackupDirectory)) dialog.SelectedPath = AppSettings.BackupDirectory;
-                else dialog.SelectedPath = BackupService.GetDefaultRoot();
-                if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
-                string error;
-                string normalized;
-                if (!_services.Backup.ChangeRoot(dialog.SelectedPath, out error, out normalized))
-                {
-                    AppDialogs.Error(Window.GetWindow(this), "无法更改备份目录", error ?? "备份目录不可用或迁移失败。");
-                    return;
-                }
-                AppSettings.BackupDirectory = normalized;
-                _backupPathText.Text = normalized;
-                string saveError;
-                SettingsSaveErrorKind kind;
-                if (!AppSettings.Save(out saveError, out kind))
-                {
-                    HandleSettingsSaveFailure(saveError, kind == SettingsSaveErrorKind.AccessDenied);
-                    return;
-                }
-                OnSettingsSaved();
-                AppDialogs.Info(Window.GetWindow(this), "备份目录已更改", "备份目录已更改并完成旧备份迁移。");
-            }
-        }
-
-        private void OnOpenBackupClick(object sender, RoutedEventArgs e)
-        {
-            string error;
-            if (!_services.Backup.EnsureRoot(out error))
-            {
-                AppDialogs.Error(Window.GetWindow(this), "无法打开备份目录", error ?? "无法创建备份目录。");
-                return;
-            }
-            if (!ShellService.OpenLocation(_services.Backup.Root, out error))
-            {
-                AppDialogs.Error(Window.GetWindow(this), "无法打开备份目录", error ?? "资源管理器启动失败。");
-            }
-        }
-
-        private void OnResetBackupClick(object sender, RoutedEventArgs e)
-        {
-            string defaultBackup = BackupService.GetDefaultRoot();
-            string current = _services.Backup.Root;
-            string compareOld = (current ?? string.Empty).TrimEnd('\\');
-            string compareNew = (defaultBackup ?? string.Empty).TrimEnd('\\');
-            if (string.Equals(compareOld, compareNew, StringComparison.OrdinalIgnoreCase))
-            {
-                AppDialogs.Info(Window.GetWindow(this), "恢复默认备份位置", "当前已经使用默认备份位置：\n\n" + defaultBackup);
-                return;
-            }
-            if (!AppDialogs.Confirm(Window.GetWindow(this), "恢复默认备份位置",
-                "将把备份目录恢复为默认位置（软件安装目录下的 Backup 文件夹），并把当前备份目录中的全部备份迁移到该位置。\n\n默认位置：" + defaultBackup + "\n\n是否继续？", "恢复默认位置"))
-            {
-                return;
-            }
-            string error;
-            string normalized;
-            if (!_services.Backup.ChangeRoot(defaultBackup, out error, out normalized))
-            {
-                AppDialogs.Error(Window.GetWindow(this), "无法恢复默认备份位置", error ?? "迁移备份目录失败。");
-                return;
-            }
-            AppSettings.BackupDirectory = normalized;
-            _backupPathText.Text = normalized;
-            string saveError;
-            SettingsSaveErrorKind kind;
-            if (!AppSettings.Save(out saveError, out kind))
-            {
-                HandleSettingsSaveFailure(saveError, kind == SettingsSaveErrorKind.AccessDenied);
-                return;
-            }
-            OnSettingsSaved();
-            AppDialogs.Info(Window.GetWindow(this), "已恢复默认备份位置", "已恢复默认备份位置并完成旧备份迁移：\n\n" + normalized);
-        }
-
-        private void OnPurgeBackupClick(object sender, RoutedEventArgs e)
-        {
-            string error;
-            int purged = _services.Backup.PurgeExpired(AppSettings.BackupRetentionDays, out error);
-            if (!string.IsNullOrEmpty(error))
-            {
-                AppDialogs.Error(Window.GetWindow(this), "清理过期备份失败", error);
-                return;
-            }
-            AppDialogs.Info(Window.GetWindow(this), "清理过期备份", purged > 0
-                ? "已清理 " + purged + " 个超过 " + AppSettings.BackupRetentionDays + " 天的备份批次。"
-                : "没有需要清理的过期备份批次。");
         }
 
         private void OnElevateClick(object sender, RoutedEventArgs e)
