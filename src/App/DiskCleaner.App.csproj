@@ -8,7 +8,7 @@
     <OutputType>WinExe</OutputType>
     <ApplicationIcon>Assets\DiskCleaner.ico</ApplicationIcon>
     <RootNamespace>DiskCleaner.App</RootNamespace>
-    <AssemblyName>磁盘清理器-v0.5.4</AssemblyName>
+    <AssemblyName>磁盘清理器-v0.5.5</AssemblyName>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <PlatformTarget>x64</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>

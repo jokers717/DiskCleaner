@@ -37,6 +37,39 @@ namespace DiskCleaner.Core
     }
 
     /// <summary>
+    /// 备份目录里的一条可恢复记录（来自某个批次 manifest.tsv）。
+    /// </summary>
+    public class BackupEntry
+    {
+        public string Drive { get; set; }
+        public string BatchDirectory { get; set; }
+        public string BatchName { get; set; }
+        public string OriginalPath { get; set; }
+        public string BackupRelativePath { get; set; }
+        public string BackupPath { get; set; }
+        public string SourceRelativePath { get; set; }
+        public long Size { get; set; }
+        public string Operation { get; set; }
+        public DateTime BackedUpAt { get; set; }
+    }
+
+    public class BackupRestoreResult
+    {
+        public BackupRestoreResult()
+        {
+            Errors = new List<string>();
+            RestoredPaths = new List<string>();
+        }
+
+        public int Restored { get; set; }
+        public int Failed { get; set; }
+        public long BytesRestored { get; set; }
+        public bool Canceled { get; set; }
+        public List<string> Errors { get; private set; }
+        public List<string> RestoredPaths { get; private set; }
+    }
+
+    /// <summary>
     /// 磁盘清理器自有备份：删除前先搬运到程序目录下的 Backup，按盘符和批次保存，
     /// 并记录原始路径清单，30 天后可自动清理。所有删除流程都必须经过这里。
     /// </summary>
@@ -440,6 +473,237 @@ namespace DiskCleaner.Core
                 error = ex.Message;
             }
             return removed;
+        }
+
+        /// <summary>
+        /// 扫描备份目录里的所有 manifest.tsv，返回仍然存在的备份文件记录。
+        /// 不会信任 manifest 中的路径：只返回确实位于本备份目录内的文件。
+        /// </summary>
+        public List<BackupEntry> ListBackupEntries()
+        {
+            List<BackupEntry> entries = new List<BackupEntry>();
+            try
+            {
+                lock (_sync)
+                {
+                    if (!Directory.Exists(Root)) return entries;
+                    string[] driveDirs = Directory.GetDirectories(Root);
+                    for (int i = 0; i < driveDirs.Length; i++)
+                    {
+                        string driveDir = driveDirs[i];
+                        if (SafetyGuard.IsReparseOrPlaceholder(driveDir)) continue;
+                        string[] batchDirs;
+                        try { batchDirs = Directory.GetDirectories(driveDir); }
+                        catch { continue; }
+                        for (int j = 0; j < batchDirs.Length; j++)
+                        {
+                            string batchDir = batchDirs[j];
+                            if (SafetyGuard.IsReparseOrPlaceholder(batchDir)) continue;
+                            string manifest = Path.Combine(batchDir, "manifest.tsv");
+                            if (!File.Exists(manifest)) continue;
+                            string[] lines;
+                            try { lines = File.ReadAllLines(manifest, Encoding.UTF8); }
+                            catch { continue; }
+                            for (int k = 0; k < lines.Length; k++)
+                            {
+                                string line = lines[k];
+                                if (string.IsNullOrEmpty(line) || line[0] == '#') continue;
+                                string[] parts = line.Split('\t');
+                                if (parts.Length < 6) continue;
+                                string originalPath = UnescapeManifest(parts[0]);
+                                string backupRelative = UnescapeManifest(parts[1]);
+                                string sourceRelative = UnescapeManifest(parts[2]);
+                                string backupFull;
+                                try
+                                {
+                                    if (string.IsNullOrEmpty(originalPath) || !Path.IsPathRooted(originalPath)) continue;
+                                    if (string.IsNullOrEmpty(backupRelative)) continue;
+                                    backupFull = Path.GetFullPath(Path.Combine(batchDir, backupRelative));
+                                }
+                                catch { continue; }
+                                if (!PathService.IsSameOrUnder(backupFull, batchDir)) continue;
+                                if (!File.Exists(backupFull)) continue;
+                                long size = 0;
+                                long.TryParse(parts[3], out size);
+                                DateTime backedUpAt;
+                                if (!DateTime.TryParseExact(parts[5].Trim(), "yyyy-MM-dd HH:mm:ss",
+                                        System.Globalization.CultureInfo.InvariantCulture,
+                                        System.Globalization.DateTimeStyles.None, out backedUpAt))
+                                {
+                                    try { backedUpAt = File.GetLastWriteTime(backupFull); }
+                                    catch { backedUpAt = DateTime.MinValue; }
+                                }
+                                if (size <= 0)
+                                {
+                                    try { size = new FileInfo(backupFull).Length; }
+                                    catch { }
+                                }
+                                BackupEntry entry = new BackupEntry();
+                                entry.Drive = Path.GetFileName(driveDir);
+                                entry.BatchDirectory = batchDir;
+                                entry.BatchName = Path.GetFileName(batchDir);
+                                entry.OriginalPath = originalPath;
+                                entry.BackupRelativePath = backupRelative;
+                                entry.BackupPath = backupFull;
+                                entry.SourceRelativePath = sourceRelative;
+                                entry.Size = size;
+                                entry.Operation = UnescapeManifest(parts[4]);
+                                entry.BackedUpAt = backedUpAt;
+                                entries.Add(entry);
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+            entries.Sort(delegate(BackupEntry a, BackupEntry b)
+            {
+                int compare = b.BackedUpAt.CompareTo(a.BackedUpAt);
+                if (compare != 0) return compare;
+                compare = string.Compare(b.BatchDirectory, a.BatchDirectory, StringComparison.OrdinalIgnoreCase);
+                if (compare != 0) return compare;
+                return string.Compare(a.OriginalPath, b.OriginalPath, StringComparison.OrdinalIgnoreCase);
+            });
+            return entries;
+        }
+
+        private static string UnescapeManifest(string value)
+        {
+            if (value == null) return string.Empty;
+            return value.Replace("%09", "\t").Replace("%0D", "\r").Replace("%0A", "\n");
+        }
+
+        /// <summary>
+        /// 一键恢复：把选中的备份文件复制回原始路径（覆盖同名文件），然后从备份中移除该文件。
+        /// 只清理备份批次里因此变空的目录，不影响其他仍有文件的目录；整个批次空了才移除清单和批次目录。
+        /// </summary>
+        public BackupRestoreResult RestoreBackupEntries(IList<BackupEntry> entries)
+        {
+            return RestoreBackupEntries(entries, CancellationToken.None, null);
+        }
+
+        public BackupRestoreResult RestoreBackupEntries(IList<BackupEntry> entries, CancellationToken token, Action<int> progress)
+        {
+            BackupRestoreResult result = new BackupRestoreResult();
+            if (entries == null || entries.Count == 0) return result;
+            lock (_sync)
+            {
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    if (token.IsCancellationRequested)
+                    {
+                        result.Canceled = true;
+                        break;
+                    }
+                    BackupEntry entry = entries[i];
+                    string label = entry == null || string.IsNullOrEmpty(entry.OriginalPath) ? "(未知文件)" : entry.OriginalPath;
+                    try
+                    {
+                        if (entry == null) throw new ArgumentNullException("entry");
+                        string original = Path.GetFullPath(entry.OriginalPath ?? string.Empty);
+                        string batch = Path.GetFullPath(entry.BatchDirectory ?? string.Empty);
+                        string backup = Path.GetFullPath(entry.BackupPath ?? string.Empty);
+                        if (string.IsNullOrEmpty(entry.OriginalPath) || !Path.IsPathRooted(entry.OriginalPath))
+                            throw new InvalidOperationException("原始路径无效。");
+                        if (!PathService.IsSameOrUnder(batch, Root) || !PathService.IsSameOrUnder(backup, batch) ||
+                            string.Equals(backup, batch, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("备份路径不在备份目录内，已拒绝恢复。");
+                        if (!File.Exists(backup))
+                            throw new FileNotFoundException("备份文件不存在，可能已被恢复或清理。");
+                        if (Directory.Exists(original))
+                            throw new IOException("原路径现在是一个文件夹，无法恢复：" + original);
+                        string parent = Path.GetDirectoryName(original);
+                        if (string.IsNullOrEmpty(parent)) throw new InvalidOperationException("原始路径无效。");
+                        if (File.Exists(original))
+                        {
+                            try { File.SetAttributes(original, FileAttributes.Normal); }
+                            catch { }
+                        }
+                        Directory.CreateDirectory(parent);
+                        File.Copy(backup, original, true);
+                        try { File.SetLastWriteTime(original, File.GetLastWriteTime(backup)); }
+                        catch { }
+                        long restoredSize;
+                        try { restoredSize = new FileInfo(original).Length; }
+                        catch { restoredSize = entry.Size; }
+                        try { File.Delete(backup); }
+                        catch (Exception ex)
+                        {
+                            throw new IOException("已复制回原路径，但无法从备份中移除该文件：" + ex.Message, ex);
+                        }
+                        result.Restored++;
+                        result.BytesRestored += restoredSize;
+                        result.RestoredPaths.Add(original);
+                        CleanupEmptyBackupDirectories(batch);
+                        try { _log.Write("恢复备份", original, restoredSize, "完成", "来源批次: " + Path.GetFileName(batch)); }
+                        catch { }
+                    }
+                    catch (Exception ex)
+                    {
+                        result.Failed++;
+                        result.Errors.Add(label + "：" + ex.Message);
+                        try { _log.Write("恢复备份", label, 0, "失败", ex.Message); }
+                        catch { }
+                    }
+                    if (progress != null) progress(i + 1);
+                }
+            }
+            return result;
+        }
+
+        private void CleanupEmptyBackupDirectories(string batchDirectory)
+        {
+            try
+            {
+                string batch = Path.GetFullPath(batchDirectory);
+                if (!PathService.IsSameOrUnder(batch, Root) || !Directory.Exists(batch)) return;
+                PruneEmptySubdirectories(batch);
+                string manifest = Path.Combine(batch, "manifest.tsv");
+                string[] items = Directory.GetFileSystemEntries(batch);
+                for (int i = 0; i < items.Length; i++)
+                {
+                    if (!string.Equals(items[i], manifest, StringComparison.OrdinalIgnoreCase)) return;
+                }
+                if (File.Exists(manifest)) File.Delete(manifest);
+                if (Directory.GetFileSystemEntries(batch).Length == 0)
+                {
+                    Directory.Delete(batch, false);
+                    try { _log.Write("清理空备份目录", batch, 0, "完成", "恢复后备份批次已空，自动删除"); }
+                    catch { }
+                    string driveDir = Path.GetDirectoryName(batch);
+                    if (!string.IsNullOrEmpty(driveDir) && PathService.IsSameOrUnder(driveDir, Root) &&
+                        Directory.Exists(driveDir) && Directory.GetFileSystemEntries(driveDir).Length == 0)
+                    {
+                        Directory.Delete(driveDir, false);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static void PruneEmptySubdirectories(string directory)
+        {
+            string[] subdirs;
+            try { subdirs = Directory.GetDirectories(directory); }
+            catch { return; }
+            for (int i = 0; i < subdirs.Length; i++)
+            {
+                string sub = subdirs[i];
+                if (SafetyGuard.IsReparseOrPlaceholder(sub)) continue;
+                PruneEmptySubdirectories(sub);
+                try
+                {
+                    if (Directory.Exists(sub) && Directory.GetFileSystemEntries(sub).Length == 0)
+                        Directory.Delete(sub, false);
+                }
+                catch
+                {
+                }
+            }
         }
 
         public static bool ValidateRoot(string value, out string normalized, out string error)

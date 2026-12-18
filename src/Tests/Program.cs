@@ -38,6 +38,7 @@ namespace DiskCleaner.Tests
             Run("WeChatQqRuleProvider 规则", TestWeChatRules);
                 Run("UserAssist ROT13/TryParse", TestUserAssist);
                 Run("BackupService 备份、过期清理与迁移", delegate { TestBackupService(root); });
+                Run("备份与恢复：列出备份并还原，恢复后清理空目录", delegate { TestBackupRestore(root); });
                 Run("Cleaner 备份清理与日志", delegate { TestCleaner(root); });
                 Run("Cleaner 直接删除与残留直接清理", delegate { TestDirectDelete(root); });
                 Run("LargeFileScanner 与 DuplicateScanner", delegate { TestFileScanners(root); });
@@ -944,6 +945,74 @@ namespace DiskCleaner.Tests
             string badError;
             AssertTrue(!BackupService.ValidateRoot(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "BackupTest"),
                 out badNormalized, out badError), "Windows 目录不应被允许作为备份根");
+        }
+
+        private static void TestBackupRestore(string root)
+        {
+            string backupRoot = Path.Combine(root, "backup-restore");
+            string source = Path.Combine(root, "brsrc");
+            string cacheDir = Path.Combine(source, "Cache");
+            string nested = Path.Combine(cacheDir, "n");
+            Directory.CreateDirectory(nested);
+            string a = Path.Combine(cacheDir, "a.nvph");
+            string b = Path.Combine(cacheDir, "b.nvph");
+            string c = Path.Combine(nested, "c.nvph");
+            File.WriteAllText(a, "AAAA");
+            File.WriteAllText(b, "BBBB");
+            File.WriteAllText(c, "CCCC");
+            LogService log = new LogService(Path.Combine(root, "backup-restore-logs"));
+            BackupService backup = new BackupService(backupRoot, log);
+            BackupBatchResult result = backup.BackupPaths(new string[] { a, b, c }, "恢复测试", CancellationToken.None, null);
+            AssertTrue(result.Succeeded == 3 && !File.Exists(a), "恢复测试备份失败 succeeded=" + result.Succeeded + " failed=" + result.Failed + " errors=" + string.Join("; ", result.Errors.ToArray()));
+
+            List<BackupEntry> entries = backup.ListBackupEntries();
+            AssertTrue(entries.Count == 3, "备份记录数量应为 3，实际 " + entries.Count);
+            BackupEntry entryA = null;
+            BackupEntry entryB = null;
+            BackupEntry entryC = null;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (string.Equals(entries[i].OriginalPath, a, StringComparison.OrdinalIgnoreCase)) entryA = entries[i];
+                else if (string.Equals(entries[i].OriginalPath, b, StringComparison.OrdinalIgnoreCase)) entryB = entries[i];
+                else if (string.Equals(entries[i].OriginalPath, c, StringComparison.OrdinalIgnoreCase)) entryC = entries[i];
+            }
+            AssertTrue(entryA != null && entryB != null && entryC != null, "清单没有解析出全部原路径");
+            AssertTrue(entryA.BatchDirectory == entryB.BatchDirectory && entryB.BatchDirectory == entryC.BatchDirectory, "同批备份应属于同一个批次目录");
+            AssertTrue(entryA.Operation == "恢复测试" && entryA.Size == 4, "备份记录的操作或大小不正确");
+            string batchDir = entryA.BatchDirectory;
+            string backupA = entryA.BackupPath;
+            string backupB = entryB.BackupPath;
+            string backupC = entryC.BackupPath;
+            string backupCacheDir = Path.Combine(batchDir, cacheDir.Substring(Path.GetPathRoot(cacheDir).Length).TrimStart('\\'));
+            string backupNestedDir = Path.Combine(backupCacheDir, "n");
+            AssertTrue(Directory.Exists(backupCacheDir) && Directory.Exists(backupNestedDir), "备份目录应保留原目录结构");
+
+            BackupRestoreResult first = backup.RestoreBackupEntries(new List<BackupEntry> { entryA });
+            AssertTrue(first.Restored == 1 && first.Failed == 0, "恢复单个文件失败：" + string.Join("; ", first.Errors.ToArray()));
+            AssertTrue(File.Exists(a) && File.ReadAllText(a) == "AAAA", "单文件未恢复到原路径");
+            AssertTrue(!File.Exists(backupA) && File.Exists(backupB) && File.Exists(backupC), "已恢复文件的备份应删除，其他备份应保留");
+            AssertTrue(Directory.Exists(cacheDir) && Directory.Exists(backupCacheDir) && Directory.Exists(backupNestedDir), "备份目录还有其他备份文件时不能删除目录");
+            AssertTrue(Directory.Exists(batchDir), "批次还有备份文件时不能删除批次目录");
+            AssertTrue(backup.ListBackupEntries().Count == 2, "恢复单个文件后备份列表应剩下 2 条");
+
+            BackupRestoreResult second = backup.RestoreBackupEntries(new List<BackupEntry> { entryB, entryC });
+            AssertTrue(second.Restored == 2 && second.Failed == 0, "恢复剩余文件失败：" + string.Join("; ", second.Errors.ToArray()));
+            AssertTrue(File.ReadAllText(b) == "BBBB" && File.ReadAllText(c) == "CCCC", "剩余文件恢复内容错误");
+            AssertTrue(Directory.Exists(cacheDir) && File.Exists(a) && File.Exists(b) && File.Exists(c), "恢复后的原目录应保留且文件回到原路径");
+            AssertTrue(!Directory.Exists(backupNestedDir) && !Directory.Exists(backupCacheDir), "全部恢复后空的备份文件夹应自动删除；仍存在：" + (Directory.Exists(backupCacheDir) ? string.Join(" | ", Directory.GetFileSystemEntries(backupCacheDir)) : "") + "；batch=" + Directory.Exists(batchDir));
+            AssertTrue(!Directory.Exists(batchDir), "全部恢复后空批次目录应自动删除");
+            AssertTrue(!Directory.Exists(backupRoot + "\\" + Path.GetPathRoot(a).Substring(0, 1).ToUpperInvariant()), "空盘符目录应自动删除");
+            AssertTrue(backup.ListBackupEntries().Count == 0, "全部恢复后备份列表应为空");
+
+            File.WriteAllText(a, "NEW");
+            BackupBatchResult again = backup.BackupPaths(new string[] { a }, "覆盖恢复测试", CancellationToken.None, null);
+            AssertTrue(again.Succeeded == 1 && !File.Exists(a), "再次备份失败");
+            File.WriteAllText(a, "OLD");
+            List<BackupEntry> againEntries = backup.ListBackupEntries();
+            AssertTrue(againEntries.Count == 1, "再次备份后应只有 1 条记录");
+            BackupRestoreResult overwrite = backup.RestoreBackupEntries(againEntries);
+            AssertTrue(overwrite.Restored == 1 && File.ReadAllText(a) == "NEW", "恢复时应覆盖已存在的同名文件");
+            AssertTrue(!Directory.Exists(againEntries[0].BatchDirectory), "覆盖恢复后空批次目录应删除");
         }
 
         private static void TestCleaner(string root)

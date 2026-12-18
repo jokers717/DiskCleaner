@@ -169,6 +169,7 @@ namespace DiskCleaner.App
             AddNavItem(nav, "defrag", "\uE9F5", "碎片清理");
             AddNavItem(nav, "uninstall", "\uE7B8", "应用卸载");
             AddNavItem(nav, "security", "\uE7BA", "日志与安全");
+            AddNavItem(nav, "backup", "\uE81C", "备份与恢复");
             AddNavItem(nav, "settings", "\uE713", "设置");
 
             ScrollViewer navScroll = Ui.Scroll(nav);
@@ -435,6 +436,8 @@ namespace DiskCleaner.App
                     return new UninstallPage(_services);
                 case "security":
                     return new LogSafetyPage(_services);
+                case "backup":
+                    return new BackupPage(_services);
                 case "settings":
                     return new SettingsPage(_services);
                 default:
